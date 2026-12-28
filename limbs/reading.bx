@@ -7,7 +7,7 @@
 */
 
 import limbs.adding.{add, trimmed}
-import limbs.limb.{BITS, MASK, above}
+import limbs.limb.{BITS, MASK, high, low}
 import limbs.multiplying.{multiply, power, square}
 import limbs.shifting.{bits_of}
 import limbs.writing.{group_digits, power_of}
@@ -98,16 +98,15 @@ private fn groups_from(digits: List[Byte], each: Int, base: Int) -> List[Int] {
 // groups[from] + groups[from + 1] * group + ...: multiply by the group and add the next.
 private fn join_groups(groups: List[Int], from: Int, to: Int, group: Int) -> List[Int] {
   var out = List.filled(to - from, 0)
-  let f = group.to_float()
   var n = 0
   var g = to - 1
   while g >= from {
     var carry = groups[g]
     for i in 0..n {
-      let low = out[i] *% group
-      let s = (low & MASK) + carry
-      carry = (s >> BITS) + (low >> BITS) + (above(low, out[i].to_float() * f) << 12)
+      let limb = out[i]
+      let s = low(group, limb) +% carry
       out[i] = s & MASK
+      carry = high(group, limb) +% (s >> BITS)
     }
     if carry > 0 {
       out[n] = carry

@@ -7,10 +7,11 @@
 */
 
 import limbs.adding.{compare}
-import limbs.dividing.{KNOWN, divide_by_inverse, divide_ready, inverse_of}
-import limbs.limb.{BASE_F, BITS}
+import limbs.dividing.{KNOWN, divide_by_inverse, divide_ready, inverse_of, inverse_of_limb, share_of}
+import limbs.limb.{BITS, MASK}
 import limbs.multiplying.{power, square}
 import limbs.shifting.{bit_length, bits_of, down, up}
+import math
 
 // The pieces are cut until they have at most about this many limbs. Measured.
 let SHORT = 30
@@ -191,34 +192,38 @@ private fn cut(pieces: List[List[Int]], by: Power) -> List[List[Int]] {
   out
 }
 
-// The first `count` groups of a short number, the lowest first: see `by_limb`
-// (limbs/dividing.bx) for how a limb is divided.
+/*
+  The first `count` groups of a short number, the lowest first: divided by the group again
+  and again. The number is moved up as much as the group is, to have its 52nd bit (see
+  `by_limb` in limbs/dividing.bx): what's left of it, a group, is moved back.
+*/
 private fn take_groups(a: List[Int], group: Int, count: Int) -> List[Int] {
-  let inverse = 1.0 / group.to_float()
-  var left = List.filled(a.len(), 0)
-  for i in 0..a.len() {
+  let n = a.len()
+  let shift = math.leading_zeros(group) - 12
+  let by = group << shift
+  let inverse = inverse_of_limb(by)
+  var left = List.filled(n, 0)
+  for i in 0..n {
     left[i] = a[i]
   }
   var out = List.filled(count, 0)
-  var top = a.len() - 1
+  var top = n - 1
   for g in 0..count {
-    var rest = 0
+    var rest = top >= 0 ? left[top] >> (BITS - shift) : 0
     var i = top
     while i >= 0 {
-      var q = ((rest.to_float() * BASE_F + left[i].to_float()) * inverse).to_int() ?? 0
-      rest = (rest << BITS) +% left[i] -% q *% group
-      while rest < 0 {
-        rest += group
-        q -= 1
-      }
-      while rest >= group {
-        rest -= group
+      let below = i > 0 ? left[i - 1] : 0
+      let limb = ((left[i] << shift) & MASK) | (below >> (BITS - shift))
+      var q = share_of(rest, limb, inverse)
+      rest = (rest << BITS) +% limb -% q *% by
+      while rest >= by {
+        rest -= by
         q += 1
       }
       left[i] = q
       i -= 1
     }
-    out[g] = rest
+    out[g] = rest >> shift
     if top >= 0 and left[top] == 0 {
       top -= 1
     }

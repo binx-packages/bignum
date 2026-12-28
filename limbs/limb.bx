@@ -5,18 +5,15 @@
   limb i counts for 2^(52 * i). The highest limb is never 0, and zero has no limb,
   so each number has one form and == compares two of them.
 
-  Why 52 bits. An Int has 64 bits, and the product of two of them needs 128. BinX
-  has no instruction for the high half, so it's worked out here, in one of two ways:
-
-  - The low 64 bits of a sum of products come from `*%` and `+%`, which wrap around.
-  - The same sum calculated with Floats is wrong only in its last digits. When it's
-    wrong by less than 2^63, there is one number left that is near it and has these
-    low 64 bits: the exact sum. `above` finds it.
-
-  A Float has 53 bits, so a limb of 52 fits exactly, and there's room to spare for
-  the rounding of many products (see MOST_ROWS). It's twice as fast as four products
-  of 32 bits, measured (README, "How it works").
+  Why 52 bits, when an Int has 64. The product of two limbs is cut in two halves of 52
+  bits: `low` and `high`. An Int holds the sum of 2,047 such halves, so a long product adds
+  up whole columns and moves the carries once, at the end. With limbs of 60 or 64 bits
+  there are fewer products, but each one waits for the carry of the one before: measured,
+  60 bits are as fast and 64 are slower from 1,024 bits on. A Float has 53 bits, so a limb
+  fits in one exactly too, which the Fourier transform and the quotients use.
 */
+
+import math
 
 let BITS = 52
 let MASK = 0xFFFFFFFFFFFFF
@@ -26,18 +23,26 @@ let BASE_F = 4503599627370496.0
 let UNDER_F = 2.220446049250313e-16
 
 /*
-  The most products that a column adds up before it's settled.
-
-  t products below 2^104 add up to less than t * 2^104. The Floats are added four at a
-  time (three roundings, and one of the product), then to the column, t / 4 times. Each
-  rounding is wrong by at most 2^-53 of the sum, so the total by less than
-  t * (t / 4 + 4) * 2^51. `above` is right while that's under half of 2^64, with a little
-  left for its own rounding: t * (t / 4 + 4) < 3800, and 112 gives 3584.
+  The most rows that a column adds up before its carries move. A row puts two halves in
+  it, one `low` and one `high`: 1,000 rows are 2,000 halves, and what was there before.
 */
-let MOST_ROWS = 112
+let MOST_ROWS = 1000
 
-// How many times 2^64 goes in the exact sum, from its low 64 bits and the Float near it.
+// The lowest 52 bits of a product.
 @inline
-fn above(low: Int, near: Float) -> Int {
-  ((near - low.to_float()) * 5.421010862427522e-20 + 0.5).floor().to_int() ?? 0
+fn low(a: Int, b: Int) -> Int {
+  (a *% b) & MASK
+}
+
+// The others, for two limbs from 0 up: how many times 2^52 goes in the product.
+@inline
+fn high(a: Int, b: Int) -> Int {
+  math.multiply_high_unsigned(a << 12, b)
+}
+
+// The same for limbs that can be below 0, down to the whole number under it, so that
+// high * 2^52 + low is the product again. Up to 57 bits each.
+@inline
+fn high_signed(a: Int, b: Int) -> Int {
+  math.multiply_high(a << 6, b << 6)
 }

@@ -4,20 +4,11 @@
 
 import limbs.adding.{trimmed}
 import limbs.limb.{BITS, MASK}
+import math
 
 // How many bits an Int from 0 up needs: 5 needs 3, and 0 none.
 fn bits_of(n: Int) -> Int {
-  var left = n
-  var bits = 0
-  var step = 32
-  while step > 0 {
-    if left >> step > 0 {
-      left = left >> step
-      bits += step
-    }
-    step = step / 2
-  }
-  bits + left
+  64 - math.leading_zeros(n)
 }
 
 // How many bits the number needs.
@@ -67,13 +58,7 @@ private fn moved_down(a: List[Int], limbs: Int, bits: Int) -> List[Int] {
 fn trailing_zeros(a: List[Int]) -> Int {
   for i in 0..a.len() {
     if a[i] != 0 {
-      var bits = 0
-      var limb = a[i]
-      while limb & 1 == 0 {
-        limb = limb >> 1
-        bits += 1
-      }
-      return i * BITS + bits
+      return i * BITS + math.trailing_zeros(a[i])
     }
   }
   0
@@ -83,12 +68,7 @@ fn trailing_zeros(a: List[Int]) -> Int {
 fn count_ones(a: List[Int]) -> Int {
   var total = 0
   for i in 0..a.len() {
-    // Two at a time, then four, then eight, and the eights together.
-    var x = a[i]
-    x = x - ((x >> 1) & 0x5555555555555)
-    x = (x & 0x3333333333333) + ((x >> 2) & 0x3333333333333)
-    x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F
-    total += (x *% 0x0101010101010101) >> 56
+    total += math.count_ones(a[i])
   }
   total
 }

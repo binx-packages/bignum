@@ -4,11 +4,11 @@
   them at a time, and then done on the whole numbers at once.
 */
 
-import limbs.adding.{add, trimmed}
-import limbs.dividing.{divide, divide_by_limb}
-import limbs.limb.{BITS, MASK, above}
+import limbs.adding.{add, part}
+import limbs.dividing.{divide}
+import limbs.limb.{BITS, MASK, high_signed, low}
 import limbs.multiplying.{multiply}
-import limbs.shifting.{bit_length}
+import math
 
 fn gcd_int(a: Int, b: Int) -> Int {
   var x = a
@@ -25,23 +25,21 @@ fn gcd_int(a: Int, b: Int) -> Int {
 fn gcd(a: List[Int], b: List[Int]) -> List[Int] {
   var x = a
   var y = b
-  while y.len() > 1 {
-    let steps = euclid(top_bits(x, bit_length(x)), top_bits(y, bit_length(x)))
-    if steps[1] == 0 {
-      let rest = divide(x, y).remainder
-      x = y
-      y = rest
-    } else {
-      let next = trimmed(mixed(x, steps[0], y, steps[1]))
-      y = trimmed(mixed(x, steps[2], y, steps[3]))
+  while y.len() > 0 {
+    let n = x.len()
+    let found = many_steps(side_by_side(x, y, [], [], n, 0), n, 0)
+    let next = part(found, n, 2 * n)
+
+    // Not one step was sure, so y is much shorter than x: a division, then.
+    if next == y {
+      y = divide(x, y).remainder
       x = next
+    } else {
+      x = part(found, 0, n)
+      y = next
     }
   }
-  if y.len() == 0 {
-    return x
-  }
-  let rest = divide_by_limb(x, y[0]).remainder
-  [gcd_int(y[0], rest.len() == 0 ? 0 : rest[0])]
+  x
 }
 
 // The divisor, and how many times a goes in it (modulo b), with the sign apart.
@@ -56,31 +54,31 @@ type Shares {
   grows by the same steps, and its sign changes at each.
 */
 fn gcd_shares(a: List[Int], b: List[Int]) -> Shares {
+  // Neither size passes b's, and one limb more is room for the carries.
+  let k = b.len() + 1
   var x = a
   var y = b
   var s: List[Int] = [1]
   var t: List[Int] = []
   var negative = false
   while y.len() > 0 {
-    let steps = euclid(top_bits(x, bit_length(x)), top_bits(y, bit_length(x)))
-    if steps[1] == 0 {
-      let found = divide(x, y)
-      x = y
-      y = found.remainder
-      let next = add(s, multiply(found.quotient, t))
+    let n = x.len()
+    let found = many_steps(side_by_side(x, y, s, t, n, k), n, k)
+    let next = part(found, n, 2 * n)
+    if next == y {
+      let division = divide(x, y)
+      let grown = add(s, multiply(division.quotient, t))
+      x = next
+      y = division.remainder
       s = t
-      t = next
+      t = grown
       negative = not negative
     } else {
-      let next = trimmed(mixed(x, steps[0], y, steps[1]))
-      y = trimmed(mixed(x, steps[2], y, steps[3]))
-      x = next
-
-      // s and t have opposite signs, as each pair of steps has: so the sizes add up.
-      let grown = trimmed(mixed(s, size_of(steps[0]), t, size_of(steps[1])))
-      t = trimmed(mixed(s, size_of(steps[2]), t, size_of(steps[3])))
-      s = grown
-      if steps[0] < 0 or (steps[0] == 0 and steps[1] > 0) {
+      x = part(found, 0, n)
+      y = next
+      s = part(found, 2 * n, 2 * n + k)
+      t = part(found, 2 * n + k, 2 * n + 2 * k)
+      if found[2 * n + 2 * k] == 1 {
         negative = not negative
       }
     }
@@ -88,84 +86,128 @@ fn gcd_shares(a: List[Int], b: List[Int]) -> Shares {
   Shares(x, s, negative)
 }
 
-private fn size_of(n: Int) -> Int {
-  n < 0 ? -n : n
-}
-
-// The 62 bits of a below bit `end`.
-private fn top_bits(a: List[Int], end: Int) -> Int {
-  var out = 0
-  let from = end - 62
-  for k in 0..3 {
-    let i = (end - 1) / BITS - k
-    if i >= 0 and i < a.len() {
-      let shift = i * BITS - from
-      if shift >= 0 {
-        out = out | (a[i] << shift)
-      } else if shift > -BITS {
-        out = out | (a[i] >> -shift)
-      }
-    }
+// The four numbers in one list, which `many_steps` changes in place: x and y of n limbs, s
+// and t of k, and room for the sign.
+private fn side_by_side(x: List[Int], y: List[Int], s: List[Int], t: List[Int], n: Int, k: Int) -> List[Int] {
+  var out = List.filled(2 * n + 2 * k + 1, 0)
+  for i in 0..x.len() {
+    out[i] = x[i]
+  }
+  for i in 0..y.len() {
+    out[n + i] = y[i]
+  }
+  for i in 0..s.len() {
+    out[2 * n + i] = s[i]
+  }
+  for i in 0..t.len() {
+    out[2 * n + k + i] = t[i]
   }
   out
 }
 
 /*
-  Euclid's steps for the highest bits of two numbers: [p, q, r, s], so that the numbers
-  become p * a + q * b and r * a + s * b. It stops when the bits below could change a
-  step: the quotient has to be the same for the least and the most that they can be. q is
-  0 when not even one step is sure.
-*/
-private fn euclid(a: Int, b: Int) -> List[Int] {
-  var x = a
-  var y = b
-  var p = 1
-  var q = 0
-  var r = 0
-  var s = 1
-  while y + r != 0 and y + s != 0 {
-    let k = (x + p) / (y + r)
-    if k != (x + q) / (y + s) {
-      break
-    }
-    let nr = p - k * r
-    let ns = q - k * s
-    if nr > 1073741824 or nr < -1073741824 or ns > 1073741824 or ns < -1073741824 {
-      break
-    }
-    p = r
-    q = s
-    r = nr
-    s = ns
-    let rest = x - k * y
-    x = y
-    y = rest
-  }
-  [p, q, r, s]
-}
+  Euclid's steps on x and y, in place, for as long as their highest bits say what they are;
+  and on s and t, when there are any. The last limb becomes 1 when the number of steps was
+  odd.
 
-// x * a + y * b, when it isn't below zero, for an x and a y of up to 31 bits.
-private fn mixed(a: List[Int], x: Int, b: List[Int], y: Int) -> List[Int] {
-  let n = a.len() > b.len() ? a.len() : b.len()
-  let m = a.len() < b.len() ? a.len() : b.len()
-  var out = List.filled(n + 1, 0)
-  let fx = x.to_float()
-  let fy = y.to_float()
-  var carry = 0
-  for i in 0..m {
-    let low = a[i] *% x +% b[i] *% y
-    let s = (low & MASK) + carry
-    out[i] = s & MASK
-    carry = (s >> BITS) + (low >> BITS) + (above(low, a[i].to_float() * fx + b[i].to_float() * fy) << 12)
+  The steps of a round are worked out on a and b, the highest 62 bits of x and y. After some
+  of them, a has become u0 * a - v0 * b, or the opposite, and b, u1 * a - v1 * b. The bits
+  below could change these by less than v0 and v1 (v is never the smaller one of the two: x
+  isn't below y). So a step is right for x and y when what it leaves is v2 or more, and what
+  it's taken from is bigger than that by v1 + v2 or more. For numbers short enough to have no
+  bits below, every step is right.
+*/
+private fn many_steps(numbers: List[Int], n: Int, k: Int) -> List[Int] {
+  var out = List.filled(numbers.len(), 0)
+  for i in 0..numbers.len() {
+    out[i] = numbers[i]
   }
-  for i in m..n {
-    let limb = a.len() > b.len() ? a[i] : b[i]
-    let times = a.len() > b.len() ? x : y
-    let low = limb *% times
-    let s = (low & MASK) + carry
-    out[i] = s & MASK
-    carry = (s >> BITS) + (low >> BITS) + (above(low, limb.to_float() * times.to_float()) << 12)
+  var limbs = n
+  while true {
+    while limbs > 0 and out[limbs - 1] == 0 {
+      limbs -= 1
+    }
+    if limbs == 0 {
+      return out
+    }
+
+    // The 62 bits below the highest of x, of both numbers. They're in three limbs at most.
+    let bits = limbs * BITS - math.leading_zeros(out[limbs - 1]) + 12
+    let exact = bits <= 57
+    var a = 0
+    var b = 0
+    if exact {
+      a = out[0] | (limbs > 1 ? out[1] << BITS : 0)
+      b = out[n] | (limbs > 1 ? out[n + 1] << BITS : 0)
+    } else {
+      let shift = 62 - (bits - (limbs - 1) * BITS)
+      a = (out[limbs - 1] << shift) | (shift >= BITS ? out[limbs - 2] << (shift - BITS) : out[limbs - 2] >> (BITS - shift))
+      b = (out[n + limbs - 1] << shift) | (shift >= BITS ? out[n + limbs - 2] << (shift - BITS) : out[n + limbs - 2] >> (BITS - shift))
+      if shift > BITS and limbs > 2 {
+        a = a | (out[limbs - 3] >> (2 * BITS - shift))
+        b = b | (out[n + limbs - 3] >> (2 * BITS - shift))
+      }
+    }
+
+    var u0 = 1
+    var v0 = 0
+    var u1 = 0
+    var v1 = 1
+    var steps = 0
+    while b > 0 {
+      let times = a / b
+      let rest = a - times * b
+      let v2 = v0 + times * v1
+      if not exact and (rest < v2 or b - rest < v1 + v2) {
+        break
+      }
+      let u2 = u0 + times * u1
+      a = b
+      b = rest
+      u0 = u1
+      u1 = u2
+      v0 = v1
+      v1 = v2
+      steps += 1
+    }
+    if steps == 0 {
+      return out
+    }
+
+    // x and y become p * x + q * y and r * x + s * y.
+    let odd = steps & 1 == 1
+    let p = odd ? -u0 : u0
+    let q = odd ? v0 : -v0
+    let r = odd ? u1 : -u1
+    let s = odd ? -v1 : v1
+    var carry = 0
+    var other = 0
+    for i in 0..limbs {
+      let x = out[i]
+      let y = out[n + i]
+      let next = low(p, x) +% low(q, y) +% carry
+      let after = low(r, x) +% low(s, y) +% other
+      out[i] = next & MASK
+      out[n + i] = after & MASK
+      carry = high_signed(p, x) +% high_signed(q, y) +% (next >> BITS)
+      other = high_signed(r, x) +% high_signed(s, y) +% (after >> BITS)
+    }
+
+    // The signs of s and t are opposite, as each pair of steps' are: so the sizes add up.
+    carry = 0
+    other = 0
+    for i in 2 * n..2 * n + k {
+      let x = out[i]
+      let y = out[k + i]
+      let next = low(u0, x) +% low(v0, y) +% carry
+      let after = low(u1, x) +% low(v1, y) +% other
+      out[i] = next & MASK
+      out[k + i] = after & MASK
+      carry = high_signed(u0, x) +% high_signed(v0, y) +% (next >> BITS)
+      other = high_signed(u1, x) +% high_signed(v1, y) +% (after >> BITS)
+    }
+    if odd {
+      out[2 * n + 2 * k] = 1 - out[2 * n + 2 * k]
+    }
   }
-  out[n] = carry
-  out
 }
