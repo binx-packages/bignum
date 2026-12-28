@@ -1,0 +1,57 @@
+/*
+  tests/powers_test.bx: powers, roots and common divisors, against Python's int.
+*/
+
+import tests.tools.vectors.{cases, is_invalid}
+
+fn test_powers() -> ! {
+  for c in cases("powers")? {
+    let a = c.number(0)?
+    match c.name {
+      "power" -> c.expect_number(0, a.power(c.count(1))?)?
+
+      "power_mod" -> c.expect_number(0, a.power_mod(c.number(1)?, c.number(2)?)?)?
+
+      "inverse" -> {
+        let m = c.number(1)?
+        match a.inverse_mod(m) {
+          ok(x) -> {
+            c.expect_number(0, x)?
+            c.expect_number(0, a.power_mod(-1, m)?)?
+          }
+          err(e) -> {
+            c.expect(0, "none")
+            assert(is_invalid(e))
+          }
+        }
+      }
+
+      "gcd" -> {
+        let b = c.number(1)?
+        c.expect_number(0, a.gcd(b))?
+        c.expect_number(1, a.lcm(b))?
+        let shares = a.gcd_shares(b)
+        c.expect_number(0, shares.gcd)?
+        assert_eq(a.multiply(shares.x).add(b.multiply(shares.y)), shares.gcd)
+
+        // The shares are small: no longer than the other number.
+        assert(shares.x.compare_abs(b.max(b.negate()).max(1)) <= 0)
+        assert(shares.y.compare_abs(a.max(a.negate()).max(1)) <= 0)
+      }
+
+      "sqrt" -> {
+        c.expect_number(0, a.sqrt()?)?
+        c.expect(1, a.is_square() ? "1" : "0")
+      }
+
+      _ -> {
+        let n = c.count(1)
+        c.expect_number(0, a.root(n)?)?
+        if n == 3 {
+          c.expect_number(0, a.cbrt())?
+          assert_eq(a.negate().cbrt(), a.cbrt().negate())
+        }
+      }
+    }
+  }
+}

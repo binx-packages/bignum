@@ -1,0 +1,117 @@
+/*
+  integers/counting.bx: sums and products of many numbers, factorials, and how many ways
+  there are to choose.
+*/
+
+import integers.big_int.{BigInt, ONE, ZERO, of}
+import integers.limits.{MOST_BITS, too_long}
+import math
+
+// All of them added up. 0 for none.
+fn sum(numbers: List[BigInt]) -> BigInt {
+  var out = ZERO
+  for n in numbers {
+    out = out.add(n)
+  }
+  out
+}
+
+/*
+  All of them multiplied. 1 for none. Two by two, then those two by two: the long products
+  are few, and that's much faster than one after the other.
+*/
+fn product(numbers: List[BigInt]) -> BigInt {
+  if numbers.len() == 0 {
+    return ONE
+  }
+  var left = numbers
+  while left.len() > 1 {
+    var next: List[BigInt] = []
+    var i = 0
+    while i < left.len() {
+      next.push(i + 1 < left.len() ? left[i].multiply(left[i + 1]) : left[i])
+      i += 2
+    }
+    left = next
+  }
+  left[0]
+}
+
+// Every whole number from one to another multiplied, both included: 1 when there's none.
+// Fails (Invalid) when the answer is over MOST_BITS.
+fn product_of_range(from: Int, to: Int) -> BigInt! {
+  if from > to {
+    return ONE
+  }
+  if from <= 0 and to >= 0 {
+    return ZERO
+  }
+
+  // Below 0, the same numbers without their signs, and a sign when they're odd. The
+  // smallest Int goes apart: it's the only one without an opposite.
+  if from == -9223372036854775807 - 1 {
+    return product_of_range(from + 1, to).multiply(from)
+  }
+  if to < 0 {
+    let size = product_of_range(-to, -from)
+    return (to - from) % 2 == 0 ? size.negate() : size
+  }
+  if log2_of_factorial(to) - log2_of_factorial(from - 1) > MOST_BITS.to_float() {
+    return too_long(MOST_BITS)
+  }
+
+  // As many as fit in an Int go together first.
+  var parts: List[BigInt] = []
+  var held = 1
+  for i in 0..to - from + 1 {
+    let n = from + i
+    if held > 9223372036854775807 / n {
+      parts.push(of(held))
+      held = n
+    } else {
+      held = held * n
+    }
+  }
+  parts.push(of(held))
+  product(parts)
+}
+
+// How many bits n! has, nearly (Stirling): enough to know when it's too long.
+private fn log2_of_factorial(n: Int) -> Float {
+  let x = n.to_float()
+  n < 2 ? 0.0 : x * (math.log2(x) - 1.4426950408889634)
+}
+
+// n!, every number from 1 to n multiplied: the ways to put n things in order.
+fn factorial(n: Int) -> BigInt! {
+  if n < 0 {
+    return Invalid("{n} is below 0: factorials start at 0")
+  }
+  product_of_range(1, n)
+}
+
+// The ways to choose k things out of n: 0 when k is below 0 or over n.
+fn binomial(n: Int, k: Int) -> BigInt! {
+  if n < 0 {
+    return Invalid("can't choose out of {n} things: it's below 0")
+  }
+  if k < 0 or k > n {
+    return ZERO
+  }
+  let fewer = k < n - k ? k : n - k
+  product_of_range(n - fewer + 1, n).divide(factorial(fewer))
+}
+
+// The ways to share things among groups of these sizes: (a + b + c)! / (a! * b! * c!).
+fn multinomial(sizes: List[Int]) -> BigInt! {
+  var out = ONE
+  var total = 0
+  for size in sizes {
+    if size < 0 {
+      return Invalid("a group can't have {size} things: it's below 0")
+    }
+    total += size
+    out = out.multiply(binomial(total, size))
+  }
+  out
+}

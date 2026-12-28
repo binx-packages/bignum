@@ -1,0 +1,36 @@
+/*
+  tests/primes_test.bx: primes, against twelve random rounds of Miller-Rabin in Python.
+*/
+
+import tests.tools.vectors.{cases, is_invalid}
+
+fn test_primes() -> ! {
+  for c in cases("primes")? {
+    let a = c.number(0)?
+    match c.name {
+      "prime" -> {
+        c.expect(0, a.is_prime() ? "1" : "0")
+        c.expect(0, a.is_prime_after(3)? ? "1" : "0")
+      }
+
+      "next_prime" -> c.expect_number(0, a.next_prime())?
+
+      "sqrt_mod" -> {
+        let p = c.number(1)?
+        match a.sqrt_mod(p) {
+          ok(x) -> {
+            assert(c.answers[0] != "-1")
+            assert_eq(x.square().modulo(p)?, a.modulo(p)?)
+            assert(x.at_least(0) and x.less_than(p))
+          }
+          err(e) -> {
+            c.expect(0, "-1")
+            assert(is_invalid(e))
+          }
+        }
+      }
+
+      _ -> c.expect(0, "{a.jacobi(c.number(1)?)?}")
+    }
+  }
+}

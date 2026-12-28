@@ -1,0 +1,119 @@
+/*
+  limbs/reading.bx: digits read back, in any base from 2 to 256.
+
+  A base that's a power of two fills the bits. The others read a few groups of digits at
+  a time the school's way, then join the pieces two by two with a power of the base, so
+  that the long products are few.
+*/
+
+import limbs.adding.{add, trimmed}
+import limbs.limb.{BITS, MASK, above}
+import limbs.multiplying.{multiply, power, square}
+import limbs.shifting.{bits_of}
+import limbs.writing.{group_digits, power_of}
+
+// How many groups of digits are read the school's way. Measured.
+let SHORT = 30
+
+/*
+  The number that `digits` say, from the highest: values from 0 to base - 1, checked
+  before.
+*/
+fn read(digits: List[Byte], base: Int) -> List[Int] {
+  if digits.len() == 0 {
+    return []
+  }
+  if base & (base - 1) == 0 {
+    return trimmed(packed(digits, bits_of(base) - 1))
+  }
+  let each = group_digits(base)
+  let group = power_of(base, each)
+  let groups = groups_from(digits, each, base)
+  if groups.len() <= SHORT {
+    return trimmed(join_groups(groups, 0, groups.len(), group))
+  }
+
+  // Pieces of SHORT groups, the lowest first, then joined two by two.
+  var pieces: List[List[Int]] = []
+  var at = 0
+  while at < groups.len() {
+    let end = at + SHORT < groups.len() ? at + SHORT : groups.len()
+    pieces.push(trimmed(join_groups(groups, at, end, group)))
+    at = end
+  }
+  var by = power([group], SHORT)
+  while true {
+    pieces = joined_pairs(pieces, by)
+    if pieces.len() == 1 {
+      return pieces[0]
+    }
+    by = square(by)
+  }
+}
+
+private fn joined_pairs(pieces: List[List[Int]], by: List[Int]) -> List[List[Int]] {
+  var out: List[List[Int]] = []
+  var i = 0
+  while i < pieces.len() {
+    out.push(i + 1 < pieces.len() ? add(multiply(pieces[i + 1], by), pieces[i]) : pieces[i])
+    i += 2
+  }
+  out
+}
+
+// The limbs of digits from the highest, in a base that's 2^width.
+private fn packed(digits: List[Byte], width: Int) -> List[Int] {
+  let count = digits.len()
+  var out = List.filled((count * width + BITS - 1) / BITS, 0)
+  for k in 0..count {
+    let d = digits[count - 1 - k]
+    let at = k * width
+    let i = at / BITS
+    let shift = at - i * BITS
+    out[i] = out[i] | ((d << shift) & MASK)
+    if d >> (BITS - shift) > 0 {
+      out[i + 1] = d >> (BITS - shift)
+    }
+  }
+  out
+}
+
+// The digits in groups of `each`, the lowest group first.
+private fn groups_from(digits: List[Byte], each: Int, base: Int) -> List[Int] {
+  let count = digits.len()
+  let n = (count + each - 1) / each
+  var out = List.filled(n, 0)
+  for g in 0..n {
+    let end = count - g * each
+    let from = end > each ? end - each : 0
+    var value = 0
+    for i in from..end {
+      value = value * base + digits[i]
+    }
+    out[g] = value
+  }
+  out
+}
+
+// groups[from] + groups[from + 1] * group + ...: multiply by the group and add the next.
+private fn join_groups(groups: List[Int], from: Int, to: Int, group: Int) -> List[Int] {
+  var out = List.filled(to - from, 0)
+  let f = group.to_float()
+  var n = 0
+  var g = to - 1
+  while g >= from {
+    var carry = groups[g]
+    for i in 0..n {
+      let low = out[i] *% group
+      let s = (low & MASK) + carry
+      carry = (s >> BITS) + (low >> BITS) + (above(low, out[i].to_float() * f) << 12)
+      out[i] = s & MASK
+    }
+    if carry > 0 {
+      out[n] = carry
+      n += 1
+    }
+    g -= 1
+  }
+  out
+}

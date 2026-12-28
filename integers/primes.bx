@@ -1,0 +1,141 @@
+/*
+  integers/primes.bx: primes, and square roots modulo a prime.
+*/
+
+import integers.big_int.{BigInt, TWO, Whole}
+import integers.random.{random_between}
+import limbs.adding.{subtract}
+import limbs.modulus
+import limbs.primes
+import limbs.shifting.{down, trailing_zeros}
+
+extend BigInt {
+  /*
+    Is it prime? Never wrong when it says no, and never wrong at all below 2^64. Above, no
+    number that fools the test (Baillie-PSW) is known, though some should exist.
+  */
+  fn is_prime(self) -> Bool {
+    not self.negative and primes.is_prime(self.limbs)
+  }
+
+  /*
+    The same, and then as many rounds of Miller-Rabin as you say, each with a random base:
+    a number that isn't prime passes one with a chance under 1 in 4. For numbers that an
+    enemy chose: 32 rounds.
+  */
+  fn is_prime_after(self, rounds: Int) -> Bool! {
+    if rounds < 0 {
+      return Invalid("can't do {rounds} rounds: it's below 0")
+    }
+    if not self.is_prime() {
+      return false
+    }
+    if self.limbs.len() == 1 {
+      return true
+    }
+    let ready = modulus.of(self.limbs)
+    var sure = true
+    for i in 0..rounds {
+      sure = sure and primes.passes(ready, random_between(2, self.subtract(2)).limbs)
+    }
+    sure
+  }
+
+  // The first prime above it.
+  fn next_prime(self) -> BigInt {
+    if self.compare(2) < 0 {
+      return TWO
+    }
+
+    // What each small prime leaves of the candidate says which ones to skip.
+    var at = self.is_even() ? self.add(1) : self.add(2)
+    while true {
+      let rests = primes.small_rests(at.limbs)
+      var step = 0
+      while step < 1024 {
+        if primes.may_be_prime(rests, step) or at.limbs.len() == 1 {
+          let found = at.add(step)
+          if found.is_prime() {
+            return found
+          }
+        }
+        step += 2
+      }
+      at = at.add(step)
+    }
+  }
+
+  /*
+    Jacobi's symbol, for an odd number from 1 up: 0 when they have a divisor in common.
+    For a prime, 1 when this number is a square modulo it, and -1 when it isn't.
+  */
+  fn jacobi(self, over: Whole) -> Int! {
+    let n = over.big()
+    if not n.is_positive() or n.is_even() {
+      return Invalid("Jacobi's symbol wants an odd number from 1 up, not {n.shown()}")
+    }
+    primes.jacobi(self.modulo(n).limbs, n.limbs)
+  }
+
+  /*
+    The x for which x * x is this number modulo a prime; the other one is prime - x. Fails
+    (Invalid) when there's none, or when the modulus isn't a prime.
+  */
+  fn sqrt_mod(self, prime: Whole) -> BigInt! {
+    let p = prime.big()
+    if not p.is_prime() {
+      return Invalid("{p.shown()} isn't a prime")
+    }
+    let a = self.modulo(p)
+    if a.is_zero() or p == TWO {
+      return a
+    }
+    if primes.jacobi(a.limbs, p.limbs) < 0 {
+      return Invalid("{a.shown()} isn't a square modulo {p.shown()}")
+    }
+    BigInt(false, tonelli(a.limbs, p.limbs))
+  }
+}
+
+/*
+  Tonelli and Shanks: with p - 1 = d * 2^r, a^((d + 1) / 2) is the root but for a factor
+  whose order is a power of two, which powers of a number that isn't a square take away.
+*/
+private fn tonelli(a: List[Int], p: List[Int]) -> List[Int] {
+  let m = modulus.of(p)
+  let less = subtract(p, [1])
+  var r = trailing_zeros(less)
+  let d = down(less, r)
+  let base = m.into(a)
+
+  // a^((d - 1) / 2), then the root and the factor from it.
+  let half = m.power(base, down(d, 1))
+  var root = m.times(half, base)
+  var factor = m.times(half, root)
+  if m.out(factor) == [1] {
+    return m.out(root)
+  }
+
+  var z = 2
+  while primes.jacobi([z], p) >= 0 {
+    z += 1
+  }
+  var by = m.power(m.into([z]), d)
+  while m.out(factor) != [1] {
+    // How many squarings make the factor 1.
+    var order = 0
+    var x = factor
+    while m.out(x) != [1] {
+      x = m.squared(x)
+      order += 1
+    }
+    for i in 0..r - order - 1 {
+      by = m.squared(by)
+    }
+    root = m.times(root, by)
+    by = m.squared(by)
+    factor = m.times(factor, by)
+    r = order
+  }
+  m.out(root)
+}

@@ -1,0 +1,184 @@
+/*
+  integers/big_int.bx: BigInt, a whole number of any size, and what the package's functions
+  take where they say "a whole number".
+
+  The type is in several files: this one has what it holds, its sign, comparing, adding
+  and multiplying. The rest is beside it, by topic.
+*/
+
+import integers.{bits, common, converting, dividing, powers, primes, text}
+import limbs.adding as limbs
+import limbs.multiplying as products
+
+/*
+  What the functions take beside a BigInt: an Int, so that n.add(5) works. A type of
+  yours can say that it's a whole number too.
+*/
+interface Whole {
+  fn big(self) -> BigInt
+}
+
+extend Int implements Whole {
+  fn big(self) -> BigInt {
+    of(self)
+  }
+}
+
+/*
+  A whole number of any size. Make one with bignum.of(5) or bignum.parse("5")?, never by
+  hand: `limbs` has its own rules (limbs/limb.bx). A value never changes; every function
+  gives a new one. == compares two of them.
+*/
+type BigInt implements Whole {
+  negative: Bool
+  limbs: List[Int]
+
+  fn big(self) -> BigInt {
+    self
+  }
+
+  // ================================================================ its sign
+
+  // -1, 0 or 1.
+  fn sign(self) -> Int {
+    if self.limbs.len() == 0 {
+      return 0
+    }
+    self.negative ? -1 : 1
+  }
+
+  fn is_zero(self) -> Bool {
+    self.limbs.len() == 0
+  }
+
+  fn is_negative(self) -> Bool {
+    self.negative
+  }
+
+  fn is_positive(self) -> Bool {
+    self.limbs.len() > 0 and not self.negative
+  }
+
+  fn is_even(self) -> Bool {
+    self.limbs.len() == 0 or self.limbs[0] & 1 == 0
+  }
+
+  fn is_odd(self) -> Bool {
+    self.limbs.len() > 0 and self.limbs[0] & 1 == 1
+  }
+
+  // Without the sign: 5 for -5.
+  fn abs(self) -> BigInt {
+    BigInt(false, self.limbs)
+  }
+
+  // -5 for 5, and 5 for -5.
+  fn negate(self) -> BigInt {
+    signed(not self.negative, self.limbs)
+  }
+
+  // ================================================================ comparing
+
+  // -1, 0 or 1: smaller than the other, the same, or bigger.
+  fn compare(self, other: Whole) -> Int {
+    let b = other.big()
+    if self.negative != b.negative {
+      return self.negative ? -1 : 1
+    }
+    let found = limbs.compare(self.limbs, b.limbs)
+    self.negative ? -found : found
+  }
+
+  // The same, without looking at the signs.
+  fn compare_abs(self, other: Whole) -> Int {
+    limbs.compare(self.limbs, other.big().limbs)
+  }
+
+  // n == other for two BigInts; this one takes an Int too.
+  fn equals(self, other: Whole) -> Bool {
+    self == other.big()
+  }
+
+  fn less_than(self, other: Whole) -> Bool {
+    self.compare(other) < 0
+  }
+
+  fn greater_than(self, other: Whole) -> Bool {
+    self.compare(other) > 0
+  }
+
+  fn at_least(self, other: Whole) -> Bool {
+    self.compare(other) >= 0
+  }
+
+  fn at_most(self, other: Whole) -> Bool {
+    self.compare(other) <= 0
+  }
+
+  // The smaller of the two.
+  fn min(self, other: Whole) -> BigInt {
+    self.compare(other) <= 0 ? self : other.big()
+  }
+
+  // The bigger of the two.
+  fn max(self, other: Whole) -> BigInt {
+    self.compare(other) >= 0 ? self : other.big()
+  }
+
+  // ================================================================ adding and multiplying
+
+  fn add(self, other: Whole) -> BigInt {
+    let b = other.big()
+    sum(self, b, b.negative)
+  }
+
+  fn subtract(self, other: Whole) -> BigInt {
+    let b = other.big()
+    sum(self, b, not b.negative)
+  }
+
+  fn multiply(self, other: Whole) -> BigInt {
+    let b = other.big()
+    signed(self.negative != b.negative, products.multiply(self.limbs, b.limbs))
+  }
+
+  // The number times itself: faster than multiply for a long one.
+  fn square(self) -> BigInt {
+    BigInt(false, products.square(self.limbs))
+  }
+}
+
+let ZERO = BigInt(false, [])
+let ONE = BigInt(false, [1])
+let TWO = BigInt(false, [2])
+let TEN = BigInt(false, [10])
+
+// The BigInt of an Int.
+fn of(n: Int) -> BigInt {
+  if n >= 0 and n <= 0xFFFFFFFFFFFFF {
+    return BigInt(false, n == 0 ? [] : [n])
+  }
+
+  // The smallest Int has no opposite: 0 - it wraps around to itself, and its bits are
+  // those of its size, 2^63.
+  let size = n < 0 ? 0 -% n : n
+  let high = (size >> 52) & 0xFFF
+  BigInt(n < 0, high == 0 ? [size & 0xFFFFFFFFFFFFF] : [size & 0xFFFFFFFFFFFFF, high])
+}
+
+// A number from its parts, where zero has no sign.
+fn signed(negative: Bool, size: List[Int]) -> BigInt {
+  BigInt(negative and size.len() > 0, size)
+}
+
+// a + b, where b has this sign.
+private fn sum(a: BigInt, b: BigInt, negative: Bool) -> BigInt {
+  if a.negative == negative {
+    return signed(negative, limbs.add(a.limbs, b.limbs))
+  }
+  if limbs.compare(a.limbs, b.limbs) >= 0 {
+    signed(a.negative, limbs.subtract(a.limbs, b.limbs))
+  } else {
+    signed(negative, limbs.subtract(b.limbs, a.limbs))
+  }
+}

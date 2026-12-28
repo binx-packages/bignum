@@ -1,0 +1,64 @@
+/*
+  limbs/floats.bx: Floats from big numbers and back, to the last bit.
+
+  A Float is a whole number of 53 bits times a power of two, and its bits are its sign,
+  its exponent (11 bits, plus 1023) and that number without its highest bit (52).
+*/
+
+import limbs.shifting.{bit_length, down, trailing_zeros}
+import math
+
+// The lowest 63 bits, as an Int.
+fn lowest(a: List[Int]) -> Int {
+  match a.len() {
+    0 -> 0
+    1 -> a[0]
+    _ -> a[0] | ((a[1] & 2047) << 52)
+  }
+}
+
+/*
+  The Float nearest to a * 2^exponent, and of two, the even one. `more` says that the true
+  number is a little above a, by less than 1: it only matters exactly between two.
+*/
+fn nearest(a: List[Int], exponent: Int, more: Bool) -> Float {
+  let bits = bit_length(a)
+  if bits == 0 {
+    return 0.0
+  }
+
+  // The highest bit counts 2^top. Below 2^-1022, a Float has fewer bits.
+  let top = exponent + bits - 1
+  if top > 1023 {
+    return 1.0 / 0.0
+  }
+  let keep = top >= -1022 ? 53 : 53 - (-1022 - top)
+  if keep < 0 {
+    return 0.0
+  }
+
+  // What's cut is under a half, over it, or a half exactly.
+  let cut = bits - keep
+  var kept = 0
+  if cut <= 0 {
+    kept = lowest(a) << -cut
+  } else {
+    kept = lowest(down(a, cut))
+    let is_half = trailing_zeros(a) == cut - 1 and not more
+    if (lowest(down(a, cut - 1)) & 1 == 1) and (not is_half or kept & 1 == 1) {
+      kept += 1
+    }
+  }
+
+  // Rounding up to the next power of two carries into the exponent, as it should.
+  let high = top >= -1022 ? (top + 1022) << 52 : 0
+  math.float_from_bits(high + kept)
+}
+
+// A Float that isn't NaN nor infinite, without its sign: [n, e] is n * 2^e.
+fn parts(x: Float) -> List[Int] {
+  let bits = math.float_bits(x)
+  let exponent = (bits >> 52) & 2047
+  let low = bits & 0xFFFFFFFFFFFFF
+  exponent == 0 ? [low, -1074] : [low + 4503599627370496, exponent - 1075]
+}

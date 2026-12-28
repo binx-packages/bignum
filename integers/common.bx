@@ -1,0 +1,62 @@
+/*
+  integers/common.bx: what two numbers have in common: divisors and multiples.
+*/
+
+import integers.big_int.{BigInt, ONE, Whole, ZERO, signed}
+import limbs.adding as limbs
+import limbs.common
+import limbs.dividing as division
+
+// The greatest common divisor, and the x and y for which n * x + other * y is it.
+type Shares {
+  gcd: BigInt
+  x: BigInt
+  y: BigInt
+}
+
+extend BigInt {
+  // The greatest common divisor: 12 and 18 have 6. Never below 0, and 0 only for 0 and 0.
+  fn gcd(self, other: Whole) -> BigInt {
+    let b = other.big()
+    if limbs.compare(self.limbs, b.limbs) >= 0 {
+      BigInt(false, common.gcd(self.limbs, b.limbs))
+    } else {
+      BigInt(false, common.gcd(b.limbs, self.limbs))
+    }
+  }
+
+  // The least common multiple: 4 and 6 have 12. 0 when one of them is 0.
+  fn lcm(self, other: Whole) -> BigInt {
+    let b = other.big()
+    if self.is_zero() or b.is_zero() {
+      return ZERO
+    }
+    let shared = self.gcd(b)
+    let part = division.divide(self.limbs, shared.limbs).quotient
+    BigInt(false, part).multiply(b).abs()
+  }
+
+  /*
+    The greatest common divisor, and how to make it from the two: with
+    let s = a.gcd_shares(b), a * s.x + b * s.y is s.gcd. In mathematics, the extended
+    Euclidean algorithm.
+  */
+  fn gcd_shares(self, other: Whole) -> Shares {
+    let b = other.big()
+    if limbs.compare(self.limbs, b.limbs) < 0 {
+      let turned = b.gcd_shares(self)
+      return Shares(turned.gcd, turned.y, turned.x)
+    }
+    if b.is_zero() {
+      return Shares(self.abs(), signed(self.negative, ONE.limbs), ZERO)
+    }
+    let found = common.gcd_shares(self.limbs, b.limbs)
+    let gcd = BigInt(false, found.divisor)
+    let x = signed(found.negative != self.negative, found.times)
+
+    // What a * x leaves of the divisor is a multiple of b.
+    let rest = gcd.subtract(self.multiply(x))
+    let y = division.divide(rest.limbs, b.limbs).quotient
+    Shares(gcd, x, signed(rest.negative != b.negative, y))
+  }
+}

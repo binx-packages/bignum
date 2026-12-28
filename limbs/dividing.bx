@@ -1,0 +1,276 @@
+/*
+  limbs/dividing.bx: divide numbers without a sign, the way that's fastest for their size.
+
+    by 1 limb            limb by limb
+    up to NEWTON limbs   the school's way
+    more                 multiplying by the inverse of the divisor (Newton)
+*/
+
+import limbs.adding.{add, compare, joined, part, subtract, trimmed}
+import limbs.limb.{BASE_F, BITS, MASK, UNDER_F, above}
+import limbs.multiplying.{multiply}
+import limbs.shifting.{bits_of, down, up}
+
+// From this many limbs, in the divisor and in the quotient, the inverse wins. Measured.
+let NEWTON = 160
+
+// The rows that the school's way takes off before the columns are settled: see `school`.
+let SETTLE = 48
+
+type Division {
+  quotient: List[Int]
+  remainder: List[Int]
+}
+
+// a / b and what's left. b isn't zero.
+fn divide(a: List[Int], b: List[Int]) -> Division {
+  let n = b.len()
+  if n == 1 {
+    return divide_by_limb(a, b[0])
+  }
+  if compare(a, b) < 0 {
+    return Division([], a)
+  }
+
+  // Both moved up until the divisor's highest bit is the highest of its limb. The
+  // quotient stays the same, and the remainder moves back.
+  let shift = BITS - bits_of(b[n - 1])
+  let found = divide_ready(up(a, shift), up(b, shift))
+  Division(found.quotient, down(found.remainder, shift))
+}
+
+// a / b for a b of one limb, with a remainder of one limb or none.
+fn divide_by_limb(a: List[Int], b: Int) -> Division {
+  if a.len() == 0 {
+    return Division([], [])
+  }
+  let found = by_limb(a, b)
+  let last = found[a.len()]
+  Division(trimmed(found.slice(0, a.len())), last == 0 ? [] : [last])
+}
+
+/*
+  a / b, limb by limb from the highest, and the remainder after them. Each limb of the
+  quotient comes from Floats, wrong by 2 at most; the low 64 bits of the remainder, which
+  are exact, say which way.
+*/
+private fn by_limb(a: List[Int], b: Int) -> List[Int] {
+  let n = a.len()
+  let inverse = 1.0 / b.to_float()
+  var out = List.filled(n + 1, 0)
+  var rest = 0
+  var i = n - 1
+  while i >= 0 {
+    var q = ((rest.to_float() * BASE_F + a[i].to_float()) * inverse).to_int() ?? 0
+    rest = (rest << BITS) +% a[i] -% q *% b
+    while rest < 0 {
+      rest += b
+      q -= 1
+    }
+    while rest >= b {
+      rest -= b
+      q += 1
+    }
+    out[i] = q
+    i -= 1
+  }
+  out[n] = rest
+  out
+}
+
+// a / b, when the highest limb of b has its highest bit, and b has two limbs or more.
+fn divide_ready(a: List[Int], b: List[Int]) -> Division {
+  let n = b.len()
+  let m = a.len() - n
+  if n < NEWTON or m < NEWTON {
+    if m < 0 {
+      return Division([], a)
+    }
+    let found = school(a, b)
+    return Division(trimmed(found.slice(0, m + 1)), trimmed(found.slice(m + 1, found.len())))
+  }
+
+  // A quotient much shorter than the divisor: its highest limbs give the quotient, or
+  // one or two more than it.
+  if m + 2 < n {
+    let cut = n - m - 2
+    let near = divide_ready(part(a, cut, a.len()), part(b, cut, n))
+    return corrected(a, b, near.quotient)
+  }
+  divide_by_inverse(a, b, inverse_of(b))
+}
+
+/*
+  The school's way. The quotient goes first (a.len() - b.len() + 1 limbs), then the
+  remainder (b.len() limbs).
+
+  The columns keep the low 64 bits and a Float of their sum, as in `rows`
+  (limbs/multiplying.bx), and only the highest two are settled before each step. A limb
+  of the quotient is worked out from the top of what's left, twice: the second time from
+  what the first one leaves, exactly. So it's never wrong by more than a little over a
+  half, and what's left stays between -0.51 * b and 0.51 * b: a limb of the quotient can
+  be below zero, and the end puts that right.
+
+  Each row takes off less than 2^103.1 from a column, so after 48 rows the Floats are
+  wrong by less than 48 * 49 * 2^(103.1 - 53), a fifth of 2^64: then all the columns are
+  settled, and the Floats are exact again.
+*/
+private fn school(a: List[Int], b: List[Int]) -> List[Int] {
+  let n = b.len()
+  let m = a.len() - n
+  var low = List.filled(a.len() + 1, 0)
+  var near: List[Float] = List.filled(a.len() + 1, 0.0)
+  for i in 0..a.len() {
+    low[i] = a[i]
+    near[i] = a[i].to_float()
+  }
+  var y: List[Float] = List.filled(n, 0.0)
+  for i in 0..n {
+    y[i] = b[i].to_float()
+  }
+
+  let top = b[n - 1]
+  let inverse = 1.0 / (y[n - 1] + y[n - 2] * UNDER_F)
+  var out = List.filled(a.len() + 1, 0)
+  var j = m
+  var since = 0
+  while j >= 0 {
+    let k = j + n
+
+    // The two highest columns, settled into the one above.
+    let c2 = (low[k - 2] >> BITS) + (above(low[k - 2], near[k - 2]) << 12)
+    low[k - 2] = low[k - 2] & MASK
+    near[k - 2] = low[k - 2].to_float()
+    low[k - 1] = low[k - 1] +% c2
+    near[k - 1] = near[k - 1] + c2.to_float()
+    let c1 = (low[k - 1] >> BITS) + (above(low[k - 1], near[k - 1]) << 12)
+    low[k - 1] = low[k - 1] & MASK
+
+    // The limb of the quotient, and once more from what it leaves.
+    let x = low[k] + c1
+    let q1 = ((x.to_float() * BASE_F + low[k - 1].to_float()) * inverse).round().to_int() ?? 0
+    let left = (x << BITS) +% low[k - 1] -% q1 *% top
+    let under = (near[k - 2] - q1.to_float() * y[n - 2]) * UNDER_F
+    let q = q1 + (((left.to_float() + under) * inverse).round().to_int() ?? 0)
+    out[j] = q
+
+    low[k] = 0
+    near[k - 1] = low[k - 1].to_float() + x.to_float() * BASE_F
+    low[k - 1] = low[k - 1] +% (x << BITS)
+    for i in 0..n {
+      low[j + i] = low[j + i] -% q *% b[i]
+    }
+    let f = q.to_float()
+    for i in 0..n {
+      near[j + i] = near[j + i] - f * y[i]
+    }
+
+    since += 1
+    if since == SETTLE or j == 0 {
+      since = 0
+      var up_next = 0
+      for i in j..k - 1 {
+        let l = low[i]
+        let s = (l & MASK) + up_next
+        up_next = (s >> BITS) + (l >> BITS) + (above(l, near[i]) << 12)
+        low[i] = s & MASK
+        near[i] = low[i].to_float()
+      }
+
+      // The highest keeps the sign of what's left.
+      low[k - 1] = low[k - 1] +% up_next
+      near[k - 1] = low[k - 1].to_float()
+    }
+    j -= 1
+  }
+
+  // Less than zero is left: one b back.
+  if low[n - 1] < 0 {
+    out[0] = out[0] - 1
+    var carry = 0
+    for i in 0..n {
+      let s = low[i] + b[i] + carry
+      low[i] = s & MASK
+      carry = s >> BITS
+    }
+  }
+
+  var carry = 0
+  for i in 0..m + 1 {
+    let s = out[i] + carry
+    out[i] = s & MASK
+    carry = s >> BITS
+  }
+  for i in 0..n {
+    out[m + 1 + i] = low[i]
+  }
+  out
+}
+
+// ================================================================ with an inverse
+
+// The quotient of a and b, from one that's near it, and the remainder.
+private fn corrected(a: List[Int], b: List[Int], near: List[Int]) -> Division {
+  var quotient = near
+  var product = multiply(near, b)
+  while compare(product, a) > 0 {
+    quotient = subtract(quotient, [1])
+    product = subtract(product, b)
+  }
+  var rest = subtract(a, product)
+  while compare(rest, b) >= 0 {
+    quotient = add(quotient, [1])
+    rest = subtract(rest, b)
+  }
+  Division(quotient, rest)
+}
+
+/*
+  2^(52 * 2n) / b, for a ready b of n limbs, wrong by a few units at most. Each turn of
+  Newton doubles the limbs that are right: from the inverse x of the highest half,
+  x + x * (1 - b * x) is right twice as far.
+*/
+fn inverse_of(b: List[Int]) -> List[Int] {
+  let n = b.len()
+  if n < NEWTON {
+    let ones = List.filled(2 * n, MASK)
+    return trimmed(school(ones, b).slice(0, n + 1))
+  }
+
+  let half = n / 2 + 1
+  let x = inverse_of(part(b, n - half, n))
+  let one = joined([], [1], n + half)
+  let product = multiply(b, x)
+  let start = joined([], x, n - half)
+  if compare(product, one) > 0 {
+    return subtract(start, share(x, subtract(product, one), half))
+  }
+  add(start, share(x, subtract(one, product), half))
+}
+
+// x * left / 2^(52 * 2 * half), without the limbs of `left` too low to matter.
+private fn share(x: List[Int], left: List[Int], half: Int) -> List[Int] {
+  let product = multiply(x, part(left, half - 1, left.len()))
+  part(product, half + 1, product.len())
+}
+
+/*
+  a / b with the inverse of b: the quotient is a * inverse, wrong by a few units at most,
+  and what's left says by how many. A longer a goes in pieces of n limbs, from the
+  highest. b is ready: its highest limb has its highest bit.
+*/
+fn divide_by_inverse(a: List[Int], b: List[Int], inverse: List[Int]) -> Division {
+  let n = b.len()
+  var quotient: List[Int] = []
+  var rest: List[Int] = []
+  var at = (a.len() - 1) / n * n
+  while at >= 0 {
+    let piece = joined(part(a, at, at + n), rest, n)
+    let product = multiply(part(piece, n - 1, piece.len()), inverse)
+    let found = corrected(piece, b, part(product, n + 1, product.len()))
+    quotient = joined(found.quotient, quotient, n)
+    rest = found.remainder
+    at -= n
+  }
+  Division(quotient, rest)
+}

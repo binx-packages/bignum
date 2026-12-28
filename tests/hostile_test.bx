@@ -1,0 +1,84 @@
+/*
+  tests/hostile_test.bx: what somebody would send to stop a server: long texts, texts at
+  random, and few characters that ask for a long number.
+*/
+
+import bignum
+import time
+
+let PIECES = ["1", "0", "99999999999999999999", "-", "+", "_", "/", ".", "e", "E", "e-", "0x", "0b", "z", "f", " ", "é", "🙂", "\0", "١"]
+
+// A number at random from 0 to most - 1, the same for the same n (splitmix64).
+private fn dice(n: Int, most: Int) -> Int {
+  var x = (n +% 1) *% -7046029254386353131
+  x = (x ^ ((x >> 30) & 17179869183)) *% -4658895280553007687
+  x = (x ^ ((x >> 27) & 137438953471)) *% -7723592293110705685
+  ((x ^ ((x >> 31) & 8589934591)) & 4611686018427387903) % most
+}
+
+// Every answer is a number or a failure of a readable size.
+fn test_texts_at_random() {
+  let how = bignum.Reading(underscores: true, prefixes: true)
+  var read = 0
+  for round in 0..20000 {
+    var text = ""
+    for i in 0..dice(round, 8) {
+      text += PIECES[dice(round * 10 + i, PIECES.len())]
+    }
+    for number in [bignum.parse(text), bignum.parse_with(text, how), bignum.parse_base(text, 36)] {
+      match number {
+        ok(n) -> read += n.text().len() > 0 ? 1 : 0
+        err(e) -> assert(e.message.len() < 200, text)
+      }
+    }
+    for number in [bignum.parse_fraction(text), bignum.parse_fraction_with(text, how)] {
+      match number {
+        ok(f) -> read += f.denominator.is_positive() ? 1 : 0
+        err(e) -> assert(e.message.len() < 200, text)
+      }
+    }
+  }
+  assert(read > 3000)
+}
+
+/*
+  Texts of a million digits, read and written, in a time that grows a little faster than
+  their length and not with its square: with the way from school, a million digits take
+  minutes. The limit here is wide, for a busy machine.
+*/
+fn test_long_numbers() -> ! {
+  let start = time.now_ms()
+  let how = bignum.Reading(most_digits: 1000000)
+  for digit in ["9", "1", "7"] {
+    let text = digit.repeat(1000000)
+    assert_eq(bignum.parse_with(text, how)?.text(), text)
+  }
+  let zeros = "0".repeat(1000000)
+  assert_eq(bignum.parse_with(zeros, how)?, bignum.ZERO)
+  assert_eq(bignum.parse_with("1" + zeros.slice(1, zeros.len()), how)?, bignum.TEN.power(999999)?)
+
+  // The slowest thing that a text can ask for: a fraction of two of the longest numbers.
+  let above = bignum.random_bits(332000)?.text()
+  let below = bignum.random_bits(332000)?.add(1).text()
+  assert_eq(bignum.parse_fraction("{above}/{below}")?.multiply(bignum.parse(below)?), bignum.parse_fraction(above)?)
+  assert(time.now_ms() - start < 60000, "it took {time.now_ms() - start} ms")
+
+  match bignum.parse("9".repeat(bignum.MOST_DIGITS + 1)) {
+    ok(_) -> panic("over the limit")
+    err(e) -> assert_eq(e.message, "this number has 100001 digits, more than the 100000 allowed")
+  }
+}
+
+// Long numbers against themselves in another way: (x * y + r) / y, and the root of a square.
+fn test_long_arithmetic() -> ! {
+  let x = bignum.parse("7".repeat(90000))?
+  let y = bignum.parse("3".repeat(70001))?
+  let r = bignum.parse("2".repeat(70000))?
+  let whole = x.multiply(y).add(r)
+  assert_eq(whole.divide(y)?, x)
+  assert_eq(whole.remainder(y)?, r)
+  assert_eq(whole.modulo(y.negate())?, r)
+  assert_eq(x.square(), x.multiply(x.add(0)))
+  assert_eq(x.square().add(5).sqrt()?, x)
+  assert_eq(x.multiply(y).gcd(y.multiply(bignum.of(11))), y.multiply(x.gcd(11)))
+}

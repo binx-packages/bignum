@@ -1,0 +1,44 @@
+/*
+  tests/integers_test.bx: arithmetic, against Python's int.
+*/
+
+import bignum
+import tests.tools.vectors.{cases}
+
+let ROUNDINGS: List[bignum.Rounding] = ["down", "up", "floor", "ceiling", "half-up", "half-down", "half-even"]
+
+fn test_arithmetic() -> ! {
+  var seen = 0
+  for c in cases("integers")? {
+    let a = c.number(0)?
+    seen += 1
+    match c.name {
+      "arith" -> {
+        let b = c.number(1)?
+        c.expect_number(0, a.add(b))?
+        c.expect_number(1, a.subtract(b))?
+        c.expect_number(2, a.multiply(b))?
+        c.expect(3, "{a.compare(b)}")
+      }
+
+      "divide" -> {
+        let b = c.number(1)?
+        c.expect_number(0, a.divide(b)?)?
+        c.expect_number(1, a.remainder(b)?)?
+        c.expect_number(2, a.modulo(b)?)?
+      }
+
+      "round" -> {
+        let b = c.number(1)?
+        for i in 0..ROUNDINGS.len() {
+          let found = a.divided(b, ROUNDINGS[i])?
+          c.expect_number(i, found.quotient)?
+          assert_eq(found.quotient.multiply(b).add(found.remainder), a)
+        }
+      }
+
+      _ -> c.expect_number(0, a.square())?
+    }
+  }
+  assert(seen > 3000)
+}

@@ -1,0 +1,350 @@
+/*
+  tests/api_test.bx: each function on a small number whose answer is easy to see, and what
+  each failure says.
+*/
+
+import bignum.{BigInt}
+import tests.tools.vectors.{is_invalid}
+
+let SMALLEST = -9223372036854775807 - 1
+let LARGEST: Decimal = 99999999999999999999999999999999999999
+let MINUS_120: Decimal = -120
+
+// What a failure says: it has to be Invalid.
+private fn said(result: BigInt!) -> String {
+  match result {
+    ok(n) -> n.text()
+    err(e) -> is_invalid(e) ? e.message : "another kind: {e.message}"
+  }
+}
+
+private fn text_said(result: String!) -> String {
+  match result {
+    ok(text) -> text
+    err(e) -> is_invalid(e) ? e.message : "another kind: {e.message}"
+  }
+}
+
+// ================================================================ making one
+
+fn test_of_an_int() {
+  for n in [0, 1, -1, 4503599627370495, 4503599627370496, -4503599627370497, 9223372036854775807, SMALLEST] {
+    assert_eq(bignum.of(n).text(), "{n}")
+    assert_eq(bignum.of(n).to_int(), n)
+    assert_eq(n.big(), bignum.of(n))
+  }
+  assert_eq(bignum.of(9223372036854775807).add(1).to_int(), none)
+  assert_eq(bignum.of(SMALLEST).subtract(1).to_int(), none)
+  assert_eq(bignum.ZERO, bignum.of(0))
+  assert_eq(bignum.ONE.add(bignum.TWO).add(7), bignum.TEN)
+}
+
+fn test_parse() -> ! {
+  assert_eq(bignum.parse("-0")?, bignum.ZERO)
+  assert_eq(bignum.parse("+0012")?, bignum.of(12))
+  assert_eq(bignum.parse_base("-zZ", 36)?, bignum.of(-1295))
+
+  assert_eq(said(bignum.parse("")), "\"\" isn't a whole number in base 10")
+  assert_eq(said(bignum.parse("-")), "\"-\" isn't a whole number in base 10")
+  assert_eq(said(bignum.parse("12.5")), "\"12.5\" isn't a whole number in base 10")
+  assert_eq(said(bignum.parse("--5")), "\"--5\" isn't a whole number in base 10")
+  assert_eq(said(bignum.parse(" 5")), "\" 5\" isn't a whole number in base 10")
+  assert_eq(said(bignum.parse("5é")), "\"5é\" isn't a whole number in base 10")
+  assert_eq(said(bignum.parse("1_000")), "\"1_000\" isn't a whole number in base 10")
+  assert_eq(said(bignum.parse("12a")), "\"12a\" isn't a whole number in base 10")
+  assert_eq(said(bignum.parse_base("12@", 36)), "\"12@\" isn't a whole number in base 36")
+  assert_eq(said(bignum.parse_base("012", 2)), "\"012\" isn't a whole number in base 2")
+  assert_eq(said(bignum.parse_base("1", 1)), "there's no base 1 for text: it goes from 2 to 36")
+  assert_eq(said(bignum.parse_base("1", 37)), "there's no base 37 for text: it goes from 2 to 36")
+
+  // A long text isn't whole in the failure, and no letter is cut in two.
+  let long = "é".repeat(100)
+  assert_eq(said(bignum.parse("{long}")), "\"{"é".repeat(20)}...\" isn't a whole number in base 10")
+  assert_eq(said(bignum.parse("a{long}")), "\"a{"é".repeat(19)}...\" isn't a whole number in base 10")
+}
+
+fn test_parse_with_settings() -> ! {
+  let how = bignum.Reading(underscores: true, prefixes: true)
+  assert_eq(bignum.parse_with("1_000_000", how)?, bignum.of(1000000))
+  assert_eq(bignum.parse_with("-0xFf", how)?, bignum.of(-255))
+  assert_eq(bignum.parse_with("0X10", how)?, bignum.of(16))
+  assert_eq(bignum.parse_with("0b1010", how)?, bignum.of(10))
+  assert_eq(bignum.parse_with("0B11", how)?, bignum.of(3))
+  assert_eq(bignum.parse_with("0o17", how)?, bignum.of(15))
+  assert_eq(bignum.parse_with("0O7", how)?, bignum.of(7))
+  assert_eq(bignum.parse_with("017", how)?, bignum.of(17))
+  for wrong in ["_1", "1_", "1__0", "_", "0x", "0x_1", "0b2", "0o8"] {
+    assert(said(bignum.parse_with(wrong, how)).contains("isn't a whole number in base"), wrong)
+  }
+
+  let short = bignum.Reading(most_digits: 5)
+  assert_eq(bignum.parse_with("-12345", short)?, bignum.of(-12345))
+  assert_eq(said(bignum.parse_with("123456", short)), "this number has 6 digits, more than the 5 allowed")
+}
+
+fn test_digits() -> ! {
+  assert_eq(bignum.of(1234).digits(100)?, [12, 34])
+  assert_eq(bignum.of(-1234).digits(10)?, [1, 2, 3, 4])
+  assert_eq(bignum.of(0).digits(10)?, [0])
+  assert_eq(bignum.from_digits([12, 34], 100)?, bignum.of(1234))
+  assert_eq(bignum.from_digits([], 10)?, bignum.ZERO)
+  assert_eq(said(bignum.from_digits([1], 257)), "there's no base 257 for digits: it goes from 2 to 256")
+  assert_eq(said(bignum.from_digits([1, 7], 7)), "7 isn't a digit in base 7: they go from 0 to 6")
+  assert_eq(said(bignum.from_digits([-1], 7)), "-1 isn't a digit in base 7: they go from 0 to 6")
+  match bignum.of(5).digits(1) {
+    ok(_) -> panic("digits in base 1")
+    err(e) -> assert_eq(e.message, "there's no base 1 for digits: it goes from 2 to 256")
+  }
+  assert_eq(text_said(bignum.of(5).text_base(40)), "there's no base 40 for text: it goes from 2 to 36")
+}
+
+fn test_floats_and_decimals() -> ! {
+  assert_eq(bignum.from_float(-1e22)?.text(), "-10000000000000000000000")
+  assert_eq(bignum.from_float(0.0)?, bignum.ZERO)
+  assert_eq(bignum.from_float(-6.0)?, bignum.of(-6))
+  assert_eq(said(bignum.from_float(2.5)), "2.5 isn't a whole number")
+  assert_eq(said(bignum.from_float(0.0 / 0.0)), "NaN isn't a whole number")
+  assert_eq(said(bignum.from_float(1.0 / 0.0)), "inf isn't a whole number")
+
+  assert_eq(bignum.from_decimal(-120.00)?, bignum.of(-120))
+  assert_eq(bignum.from_decimal(LARGEST)?.text(), "9".repeat(38))
+  assert_eq(said(bignum.from_decimal(19.99)), "19.99 isn't a whole number")
+  assert_eq(bignum.of(-120).to_decimal(), MINUS_120)
+  assert_eq(bignum.of(10).power(38)?.subtract(1).to_decimal(), LARGEST)
+  assert_eq(bignum.of(10).power(38)?.to_decimal(), none)
+  assert_eq(bignum.of(10).power(60)?.to_decimal(), none)
+}
+
+fn test_bytes() -> ! {
+  assert_eq(bignum.of(258).to_bytes("big").hex(), "0102")
+  assert_eq(bignum.of(258).to_bytes("little").hex(), "0201")
+  assert_eq(bignum.of(0).to_bytes("big").len(), 0)
+  assert_eq(bignum.of(258).to_bytes_of(4, "big")?.hex(), "00000102")
+  assert_eq(bignum.of(258).to_bytes_of(4, "little")?.hex(), "02010000")
+  match bignum.of(258).to_bytes_of(1, "big") {
+    ok(_) -> panic("258 in a byte")
+    err(e) -> assert_eq(e.message, "the number needs 2 bytes, more than 1")
+  }
+  let numbers = [127, 128, -128, -129, -1, 0, -256]
+  let kept = ["7f", "0080", "80", "ff7f", "ff", "00", "ff00"]
+  for i in 0..numbers.len() {
+    assert_eq(bignum.of(numbers[i]).to_signed_bytes("big").hex(), kept[i])
+  }
+  assert_eq(bignum.from_bytes("".to_bytes(), "big"), bignum.ZERO)
+  assert_eq(bignum.from_signed_bytes("".to_bytes(), "little"), bignum.ZERO)
+}
+
+// ================================================================ signs and comparing
+
+fn test_signs() {
+  let n = bignum.of(-7)
+  assert_eq([n.sign(), bignum.ZERO.sign(), n.negate().sign()], [-1, 0, 1])
+  assert(n.is_negative() and not n.is_positive() and not n.is_zero())
+  assert(n.is_odd() and not n.is_even() and bignum.ZERO.is_even())
+  assert_eq(n.abs(), bignum.of(7))
+  assert_eq(bignum.ZERO.negate(), bignum.ZERO)
+}
+
+fn test_comparing() {
+  let n = bignum.of(-7)
+  assert(n.less_than(-6) and n.greater_than(-8) and n.at_least(-7) and n.at_most(-7) and n.equals(-7))
+  assert(not n.less_than(-7) and not n.greater_than(-7) and not n.at_least(-6) and not n.at_most(-8))
+  assert_eq([n.compare(7), n.compare(-7), n.compare(-9)], [-1, 0, 1])
+  assert_eq([n.compare_abs(7), n.compare_abs(8), n.compare_abs(-6)], [0, -1, 1])
+  assert_eq(n.min(3), n)
+  assert_eq(n.max(3), bignum.of(3))
+  assert_eq(n.min(-9), bignum.of(-9))
+  assert_eq(n.max(-9), n)
+}
+
+// ================================================================ dividing
+
+fn test_dividing() -> ! {
+  let n = bignum.of(-7)
+  assert_eq(n.divide(2)?, bignum.of(-3))
+  assert_eq(n.remainder(2)?, bignum.of(-1))
+  assert_eq(n.modulo(2)?, bignum.ONE)
+  assert_eq(n.divided(2, "floor")?.quotient, bignum.of(-4))
+  assert_eq(n.divided_euclid(-2)?.quotient, bignum.of(4))
+  assert_eq(n.divided_euclid(-2)?.remainder, bignum.ONE)
+  assert_eq(n.to_multiple(5, "half-up")?, bignum.of(-5))
+  assert_eq(bignum.of(12).to_multiple(5, "up")?, bignum.of(15))
+  assert(bignum.of(12).is_multiple_of(4) and not bignum.of(12).is_multiple_of(5))
+  assert(bignum.ZERO.is_multiple_of(0) and not bignum.ONE.is_multiple_of(0))
+
+  let zero = "a number can't be divided by zero"
+  assert_eq(said(n.divide(0)), zero)
+  assert_eq(said(n.remainder(0)), zero)
+  assert_eq(said(n.modulo(0)), zero)
+  assert_eq(said(n.to_multiple(0, "up")), zero)
+}
+
+// ================================================================ bits
+
+fn test_bits() -> ! {
+  assert_eq(bignum.of(-5).shift_right(1)?, bignum.of(-3))
+  assert_eq(bignum.of(-4).shift_right(1)?, bignum.of(-2))
+  assert_eq(bignum.of(-1).shift_right(500)?, bignum.of(-1))
+  assert_eq(bignum.of(1).shift_right(500)?, bignum.ZERO)
+  assert_eq(bignum.ZERO.shift_left(9223372036854775807)?, bignum.ZERO)
+  assert_eq(said(bignum.ONE.shift_left(-1)), "can't shift by -1 bits: a count is 0 or more")
+  assert_eq(said(bignum.ONE.shift_right(-1)), "can't shift by -1 bits: a count is 0 or more")
+  assert_eq(said(bignum.ONE.shift_left(9223372036854775807)), "the answer would have more than 64000000 bits, the most allowed")
+  assert_eq(said(bignum.TWO.shift_left(bignum.MOST_BITS)), "the answer would have more than 64000000 bits, the most allowed")
+
+  assert(not bignum.of(-1).bit(-1) and bignum.of(-1).bit(1000) and not bignum.ONE.bit(1000))
+  assert_eq(bignum.of(5).with_bit(1, true)?, bignum.of(7))
+  assert_eq(bignum.of(5).with_bit(0, false)?, bignum.of(4))
+  assert_eq(bignum.of(5).with_bit_turned(2)?, bignum.ONE)
+  assert_eq(said(bignum.of(5).with_bit(-1, false)), "there's no bit -1: the lowest is 0")
+  assert_eq(said(bignum.of(5).with_bit_turned(-1)), "there's no bit -1: the lowest is 0")
+  assert_eq([bignum.of(7).trailing_ones(), bignum.of(8).trailing_ones(), bignum.of(-1).trailing_ones()], [3, 0, 0])
+  assert_eq([bignum.of(40).trailing_zeros(), bignum.ZERO.trailing_zeros()], [3, 0])
+  assert_eq([bignum.of(-255).count_ones(), bignum.of(-255).bit_length()], [8, 8])
+}
+
+// ================================================================ powers and roots
+
+fn test_powers() -> ! {
+  assert_eq(bignum.ZERO.power(0)?, bignum.ONE)
+  assert_eq(bignum.of(-1).power(9223372036854775807)?, bignum.of(-1))
+  assert_eq(bignum.of(-1).power(9223372036854775806)?, bignum.ONE)
+  assert_eq(bignum.of(-3).power(3)?, bignum.of(-27))
+  assert_eq(said(bignum.TWO.power(-1)), "the power -1 of a whole number isn't a whole number: a Fraction has it")
+  assert_eq(said(bignum.TWO.power(9223372036854775807)), "the answer would have more than 64000000 bits, the most allowed")
+  assert_eq(said(bignum.TEN.power_within(100, 200)), "the answer would have more than 200 bits, the most allowed")
+  assert_eq(bignum.TWO.power_within(200, 200)?.bit_length(), 201)
+
+  assert_eq(bignum.of(3).power_mod(-1, 7)?, bignum.of(5))
+  assert_eq(bignum.of(3).power_mod(5, 1)?, bignum.ZERO)
+  assert_eq(bignum.of(-3).power_mod(3, 7)?, bignum.ONE)
+  assert_eq(said(bignum.of(3).power_mod(5, 0)), "a modulus is 1 or more, not 0")
+  assert_eq(said(bignum.of(3).inverse_mod(-7)), "a modulus is 1 or more, not -7")
+  assert_eq(said(bignum.of(6).inverse_mod(9)), "6 has no inverse modulo 9: both are multiples of 3")
+  let long = bignum.TWO.power(1000)?
+  assert_eq(said(long.inverse_mod(6)), "a number of 1001 bits has no inverse modulo 6: both are multiples of 2")
+}
+
+fn test_roots() -> ! {
+  assert_eq(bignum.of(17).sqrt()?, bignum.of(4))
+  assert_eq(bignum.of(-28).cbrt(), bignum.of(-3))
+  assert_eq(bignum.of(-243).root(5)?, bignum.of(-3))
+  assert_eq(bignum.of(17).root(2)?, bignum.of(4))
+  assert_eq(bignum.of(17).root(1)?, bignum.of(17))
+  assert_eq(bignum.of(17).root(9223372036854775807)?, bignum.ONE)
+  assert_eq(bignum.ZERO.root(3)?, bignum.ZERO)
+  assert(bignum.of(49).is_square() and not bignum.of(-49).is_square() and not bignum.of(50).is_square())
+  assert(bignum.ZERO.is_square() and not bignum.of(17).is_square())
+  assert_eq(said(bignum.of(-1).sqrt()), "a number below 0 has no square root")
+  assert_eq(said(bignum.of(-1).root(4)), "a number below 0 has no root number 4: only odd ones")
+  assert_eq(said(bignum.of(5).root(0)), "there's no root number 0: the first is 1")
+}
+
+// ================================================================ divisors, primes
+
+fn test_common_divisors() {
+  assert_eq(bignum.of(12).gcd(-18), bignum.of(6))
+  assert_eq(bignum.of(0).gcd(0), bignum.ZERO)
+  assert_eq(bignum.of(4).lcm(-6), bignum.of(12))
+  assert_eq(bignum.of(4).lcm(0), bignum.ZERO)
+  let shares = bignum.of(240).gcd_shares(46)
+  assert_eq([shares.gcd.text(), shares.x.text(), shares.y.text()], ["2", "-9", "47"])
+  let none_left = bignum.of(-5).gcd_shares(0)
+  assert_eq([none_left.gcd.text(), none_left.x.text(), none_left.y.text()], ["5", "-1", "0"])
+}
+
+fn test_primes() -> ! {
+  assert_eq(bignum.of(-10).next_prime(), bignum.TWO)
+  assert_eq(bignum.TWO.next_prime(), bignum.of(3))
+  assert_eq(bignum.of(1327).next_prime(), bignum.of(1361))
+  assert(bignum.of(97).is_prime_after(0)? and not bignum.of(91).is_prime_after(5)?)
+
+  // 2^127 - 1 is prime, and rounds add nothing. The number of rounds has to make sense.
+  let mersenne = bignum.TWO.power(127)?.subtract(1)
+  assert(mersenne.is_prime_after(8)?)
+  match mersenne.is_prime_after(-1) {
+    ok(_) -> panic("-1 rounds")
+    err(e) -> assert_eq(e.message, "can't do -1 rounds: it's below 0")
+  }
+
+  assert_eq(bignum.of(2).jacobi(7)?, 1)
+  assert_eq(bignum.of(3).jacobi(7)?, -1)
+  assert_eq(bignum.of(14).jacobi(7)?, 0)
+  for over in [8, -7] {
+    match bignum.of(3).jacobi(over) {
+      ok(_) -> panic("Jacobi's symbol over {over}")
+      err(e) -> assert_eq(e.message, "Jacobi's symbol wants an odd number from 1 up, not {over}")
+    }
+  }
+
+  assert_eq(bignum.of(10).sqrt_mod(13)?.square().modulo(13)?, bignum.of(10))
+  assert_eq(bignum.of(26).sqrt_mod(13)?, bignum.ZERO)
+  assert_eq(bignum.of(5).sqrt_mod(2)?, bignum.ONE)
+  assert_eq(said(bignum.of(5).sqrt_mod(13)), "5 isn't a square modulo 13")
+  assert_eq(said(bignum.of(5).sqrt_mod(15)), "15 isn't a prime")
+  assert_eq(said(bignum.of(5).sqrt_mod(0)), "0 isn't a prime")
+}
+
+// ================================================================ counting
+
+fn test_counting() -> ! {
+  assert_eq(bignum.factorial(0)?, bignum.ONE)
+  assert_eq(bignum.factorial(25)?.text(), "15511210043330985984000000")
+  assert_eq(bignum.binomial(49, 6)?, bignum.of(13983816))
+  assert_eq(bignum.binomial(49, 43)?, bignum.of(13983816))
+  assert_eq(bignum.binomial(5, 6)?, bignum.ZERO)
+  assert_eq(bignum.binomial(5, -1)?, bignum.ZERO)
+  assert_eq(bignum.multinomial([1, 4, 4, 2])?, bignum.of(34650))
+  assert_eq(bignum.multinomial([])?, bignum.ONE)
+  assert_eq(bignum.sum([bignum.ONE, bignum.TWO, bignum.of(-7)]), bignum.of(-4))
+  assert_eq(bignum.product([]), bignum.ONE)
+  assert_eq(bignum.product([bignum.of(2), bignum.of(3), bignum.of(-7)]), bignum.of(-42))
+
+  assert_eq(bignum.product_of_range(3, 6)?, bignum.of(360))
+  assert_eq(bignum.product_of_range(-6, -3)?, bignum.of(360))
+  assert_eq(bignum.product_of_range(-5, -3)?, bignum.of(-60))
+  assert_eq(bignum.product_of_range(-5, 3)?, bignum.ZERO)
+  assert_eq(bignum.product_of_range(6, 3)?, bignum.ONE)
+  assert_eq(bignum.product_of_range(SMALLEST, SMALLEST)?, bignum.of(SMALLEST))
+  assert_eq(bignum.product_of_range(SMALLEST, SMALLEST + 1)?, bignum.of(SMALLEST).multiply(SMALLEST + 1))
+  assert_eq(bignum.product_of_range(9223372036854775806, 9223372036854775807)?, bignum.of(9223372036854775806).multiply(9223372036854775807))
+
+  let long = "the answer would have more than 64000000 bits, the most allowed"
+  assert_eq(said(bignum.factorial(9223372036854775807)), long)
+  assert_eq(said(bignum.product_of_range(1, 100000000)), long)
+  assert_eq(said(bignum.binomial(9223372036854775807, 4000000)), long)
+  assert_eq(said(bignum.factorial(-1)), "-1 is below 0: factorials start at 0")
+  assert_eq(said(bignum.binomial(-1, 0)), "can't choose out of -1 things: it's below 0")
+  assert_eq(said(bignum.multinomial([2, -1])), "a group can't have -1 things: it's below 0")
+}
+
+// ================================================================ random
+
+fn test_random() -> ! {
+  var low = 0
+  for i in 0..300 {
+    let n = bignum.random_below(6)?
+    assert(n.at_least(0) and n.less_than(6))
+    low += n.at_most(2) ? 1 : 0
+    let between = bignum.random_between(-3, 3)?
+    assert(between.at_least(-3) and between.at_most(3))
+    assert(bignum.random_bits(70)?.bit_length() <= 70)
+  }
+  assert(low > 90 and low < 210)
+  assert_eq(bignum.random_bits(0)?, bignum.ZERO)
+  assert_eq(bignum.random_below(1)?, bignum.ZERO)
+  assert_eq(bignum.random_between(5, 5)?, bignum.of(5))
+  assert(bignum.random_bits(9000000)?.bit_length() > 8999900)
+
+  for bits in [2, 3, 10, 80] {
+    let p = bignum.random_prime(bits)?
+    assert_eq(p.bit_length(), bits)
+    assert(p.is_prime())
+  }
+
+  assert_eq(said(bignum.random_bits(-1)), "a number can't have -1 bits")
+  assert_eq(said(bignum.random_bits(64000001)), "the answer would have more than 64000000 bits, the most allowed")
+  assert_eq(said(bignum.random_below(0)), "there's no number from 0 up that's below 0")
+  assert_eq(said(bignum.random_between(3, 2)), "there's no number from 3 to 2")
+  assert_eq(said(bignum.random_prime(1)), "no prime has 1 bits: the smallest, 2 and 3, have 2")
+}

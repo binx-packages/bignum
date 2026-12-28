@@ -1,0 +1,30 @@
+/*
+  tests/bits_test.bx: the bits of a number, against Python's int.
+*/
+
+import tests.tools.vectors.{cases}
+
+fn test_bits() -> ! {
+  for c in cases("bits")? {
+    let a = c.number(0)?
+    if c.name == "logic" {
+      let b = c.number(1)?
+      c.expect_number(0, a.bit_and(b))?
+      c.expect_number(1, a.bit_or(b))?
+      c.expect_number(2, a.bit_xor(b))?
+      c.expect_number(3, a.bit_and_not(b))?
+      c.expect_number(4, a.bit_not())?
+    } else {
+      let k = c.count(1)
+      c.expect_number(0, a.shift_left(k)?)?
+      c.expect_number(1, a.shift_right(k)?)?
+      c.expect(2, a.bit(k) ? "1" : "0")
+      c.expect_number(3, a.with_bit(k, not a.bit(k))?)?
+      c.expect_number(3, a.with_bit_turned(k)?)?
+      assert_eq(a.with_bit(k, a.bit(k))?, a)
+      c.expect(4, "{a.bit_length()}")
+      c.expect(5, "{a.trailing_zeros()}")
+      c.expect(6, "{a.count_ones()}")
+    }
+  }
+}

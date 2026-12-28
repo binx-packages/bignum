@@ -1,0 +1,171 @@
+/*
+  limbs/common.bx: the greatest common divisor, Lehmer's way: the steps of Euclid's
+  division are worked out on the highest 62 bits of both numbers, some 30 bits' worth of
+  them at a time, and then done on the whole numbers at once.
+*/
+
+import limbs.adding.{add, trimmed}
+import limbs.dividing.{divide, divide_by_limb}
+import limbs.limb.{BITS, MASK, above}
+import limbs.multiplying.{multiply}
+import limbs.shifting.{bit_length}
+
+fn gcd_int(a: Int, b: Int) -> Int {
+  var x = a
+  var y = b
+  while y != 0 {
+    let rest = x % y
+    x = y
+    y = rest
+  }
+  x
+}
+
+// The greatest common divisor of two numbers, a not below b.
+fn gcd(a: List[Int], b: List[Int]) -> List[Int] {
+  var x = a
+  var y = b
+  while y.len() > 1 {
+    let steps = euclid(top_bits(x, bit_length(x)), top_bits(y, bit_length(x)))
+    if steps[1] == 0 {
+      let rest = divide(x, y).remainder
+      x = y
+      y = rest
+    } else {
+      let next = trimmed(mixed(x, steps[0], y, steps[1]))
+      y = trimmed(mixed(x, steps[2], y, steps[3]))
+      x = next
+    }
+  }
+  if y.len() == 0 {
+    return x
+  }
+  let rest = divide_by_limb(x, y[0]).remainder
+  [gcd_int(y[0], rest.len() == 0 ? 0 : rest[0])]
+}
+
+// The divisor, and how many times a goes in it (modulo b), with the sign apart.
+type Shares {
+  divisor: List[Int]
+  times: List[Int]
+  negative: Bool
+}
+
+/*
+  The same, and the x of x * a + y * b = the divisor. Only x is kept on the way: its size
+  grows by the same steps, and its sign changes at each.
+*/
+fn gcd_shares(a: List[Int], b: List[Int]) -> Shares {
+  var x = a
+  var y = b
+  var s: List[Int] = [1]
+  var t: List[Int] = []
+  var negative = false
+  while y.len() > 0 {
+    let steps = euclid(top_bits(x, bit_length(x)), top_bits(y, bit_length(x)))
+    if steps[1] == 0 {
+      let found = divide(x, y)
+      x = y
+      y = found.remainder
+      let next = add(s, multiply(found.quotient, t))
+      s = t
+      t = next
+      negative = not negative
+    } else {
+      let next = trimmed(mixed(x, steps[0], y, steps[1]))
+      y = trimmed(mixed(x, steps[2], y, steps[3]))
+      x = next
+
+      // s and t have opposite signs, as each pair of steps has: so the sizes add up.
+      let grown = trimmed(mixed(s, size_of(steps[0]), t, size_of(steps[1])))
+      t = trimmed(mixed(s, size_of(steps[2]), t, size_of(steps[3])))
+      s = grown
+      if steps[0] < 0 or (steps[0] == 0 and steps[1] > 0) {
+        negative = not negative
+      }
+    }
+  }
+  Shares(x, s, negative)
+}
+
+private fn size_of(n: Int) -> Int {
+  n < 0 ? -n : n
+}
+
+// The 62 bits of a below bit `end`.
+private fn top_bits(a: List[Int], end: Int) -> Int {
+  var out = 0
+  let from = end - 62
+  for k in 0..3 {
+    let i = (end - 1) / BITS - k
+    if i >= 0 and i < a.len() {
+      let shift = i * BITS - from
+      if shift >= 0 {
+        out = out | (a[i] << shift)
+      } else if shift > -BITS {
+        out = out | (a[i] >> -shift)
+      }
+    }
+  }
+  out
+}
+
+/*
+  Euclid's steps for the highest bits of two numbers: [p, q, r, s], so that the numbers
+  become p * a + q * b and r * a + s * b. It stops when the bits below could change a
+  step: the quotient has to be the same for the least and the most that they can be. q is
+  0 when not even one step is sure.
+*/
+private fn euclid(a: Int, b: Int) -> List[Int] {
+  var x = a
+  var y = b
+  var p = 1
+  var q = 0
+  var r = 0
+  var s = 1
+  while y + r != 0 and y + s != 0 {
+    let k = (x + p) / (y + r)
+    if k != (x + q) / (y + s) {
+      break
+    }
+    let nr = p - k * r
+    let ns = q - k * s
+    if nr > 1073741824 or nr < -1073741824 or ns > 1073741824 or ns < -1073741824 {
+      break
+    }
+    p = r
+    q = s
+    r = nr
+    s = ns
+    let rest = x - k * y
+    x = y
+    y = rest
+  }
+  [p, q, r, s]
+}
+
+// x * a + y * b, when it isn't below zero, for an x and a y of up to 31 bits.
+private fn mixed(a: List[Int], x: Int, b: List[Int], y: Int) -> List[Int] {
+  let n = a.len() > b.len() ? a.len() : b.len()
+  let m = a.len() < b.len() ? a.len() : b.len()
+  var out = List.filled(n + 1, 0)
+  let fx = x.to_float()
+  let fy = y.to_float()
+  var carry = 0
+  for i in 0..m {
+    let low = a[i] *% x +% b[i] *% y
+    let s = (low & MASK) + carry
+    out[i] = s & MASK
+    carry = (s >> BITS) + (low >> BITS) + (above(low, a[i].to_float() * fx + b[i].to_float() * fy) << 12)
+  }
+  for i in m..n {
+    let limb = a.len() > b.len() ? a[i] : b[i]
+    let times = a.len() > b.len() ? x : y
+    let low = limb *% times
+    let s = (low & MASK) + carry
+    out[i] = s & MASK
+    carry = (s >> BITS) + (low >> BITS) + (above(low, limb.to_float() * times.to_float()) << 12)
+  }
+  out[n] = carry
+  out
+}

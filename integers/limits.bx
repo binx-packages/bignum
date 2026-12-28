@@ -1,0 +1,27 @@
+/*
+  integers/limits.bx: how long an answer or a text may be, so that a number from outside
+  can't take all the memory, or a processor for minutes.
+*/
+
+import integers.big_int.{BigInt}
+
+/*
+  The longest answer of what can make a number of any length from a few digits: powers,
+  shifts, factorials. 64 million bits are 19 million digits, 10 MB. power_within takes
+  another limit.
+*/
+let MOST_BITS = 64_000_000
+
+/*
+  The longest text that parse and parse_fraction read. 100,000 digits take 3 ms, and a
+  fraction of two such numbers, that have to lose what they have in common, 0.2 s.
+  bignum.Reading takes another limit: a million digits take 50 ms, but that fraction 18 s.
+*/
+let MOST_DIGITS = 100_000
+
+// The most decimal places that a fraction is written with.
+let MOST_PLACES = 1_000_000
+
+fn too_long(bits: Int) -> BigInt! {
+  Invalid("the answer would have more than {bits} bits, the most allowed")
+}

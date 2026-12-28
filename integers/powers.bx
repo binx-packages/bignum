@@ -1,0 +1,113 @@
+/*
+  integers/powers.bx: powers, powers modulo a number, and roots of a BigInt.
+*/
+
+import integers.big_int.{BigInt, ONE, Whole, ZERO, signed}
+import integers.limits.{MOST_BITS, too_long}
+import limbs.multiplying as products
+import limbs.modulus.{power_limb}
+import limbs.roots
+
+extend BigInt {
+  /*
+    The number multiplied by itself: power(3) is n * n * n, and power(0) is 1. Fails
+    (Invalid) with a power below 0, or an answer over MOST_BITS.
+  */
+  fn power(self, exponent: Int) -> BigInt! {
+    self.power_within(exponent, MOST_BITS)
+  }
+
+  // The same, with another limit on the bits of the answer.
+  fn power_within(self, exponent: Int, most_bits: Int) -> BigInt! {
+    if exponent < 0 {
+      return Invalid("the power {exponent} of a whole number isn't a whole number: a Fraction has it")
+    }
+    if self.bit_length() <= 1 {
+      // 0, 1 and -1 stay as they are.
+      return exponent == 0 ? ONE : (exponent % 2 == 0 ? self.abs() : self)
+    }
+
+    // It has at least (bits - 1) * exponent bits, and at most bits * exponent.
+    if exponent > most_bits / (self.bit_length() - 1) {
+      return too_long(most_bits)
+    }
+    BigInt(self.negative and exponent % 2 == 1, products.power(self.limbs, exponent))
+  }
+
+  /*
+    The power, modulo a number from 1 up: from 0 to modulus - 1, whatever the signs. It's
+    worked out without the whole power, so exponents can be as long as you like. A power
+    below 0 takes the inverse. Not for secret keys: the time says something about them.
+  */
+  fn power_mod(self, exponent: Whole, by: Whole) -> BigInt! {
+    let e = exponent.big()
+    let m = by.big()
+    if not m.is_positive() {
+      return Invalid("a modulus is 1 or more, not {m.shown()}")
+    }
+    let base = e.negative ? self.inverse_mod(m) : self.modulo(m)
+    if m.limbs.len() == 1 {
+      let low = base.is_zero() ? 0 : base.limbs[0]
+      let found = power_limb(low, e.limbs, m.limbs[0])
+      return found == 0 ? ZERO : BigInt(false, [found])
+    }
+    let ready = modulus.of(m.limbs)
+    BigInt(false, ready.out(ready.power(ready.into(base.limbs), e.limbs)))
+  }
+
+  /*
+    The x for which n * x is 1 modulo a number: how to divide modulo. Fails (Invalid) when
+    there's none, because the two have a divisor in common.
+  */
+  fn inverse_mod(self, by: Whole) -> BigInt! {
+    let m = by.big()
+    if not m.is_positive() {
+      return Invalid("a modulus is 1 or more, not {m.shown()}")
+    }
+    let shares = self.modulo(m).gcd_shares(m)
+    if shares.gcd != ONE {
+      return Invalid("{self.shown()} has no inverse modulo {m.shown()}: both are multiples of {shares.gcd.shown()}")
+    }
+    shares.x.modulo(m)
+  }
+
+  // The square root, down to a whole number: 17 gives 4. Fails (Invalid) below 0.
+  fn sqrt(self) -> BigInt! {
+    if self.negative {
+      return Invalid("a number below 0 has no square root")
+    }
+    BigInt(false, roots.square_root(self.limbs))
+  }
+
+  // Is it the square of a whole number?
+  fn is_square(self) -> Bool {
+    // The last bits say no for most: a square ends in 0, 1, 4, 9, 16, 17, 25, 33... of 64.
+    if self.negative or (self.limbs.len() > 0 and (0x0202021202030213 >> (self.limbs[0] & 63)) & 1 == 0) {
+      return false
+    }
+    products.square(roots.square_root(self.limbs)) == self.limbs
+  }
+
+  // The cube root, toward zero.
+  fn cbrt(self) -> BigInt {
+    signed(self.negative, roots.nth_root(self.limbs, 3))
+  }
+
+  /*
+    The nth root, toward zero: root(3) of 30 is 3, and of -30, -3. Fails (Invalid) for an
+    n below 1, and for an even root of a number below 0.
+  */
+  fn root(self, n: Int) -> BigInt! {
+    if n < 1 {
+      return Invalid("there's no root number {n}: the first is 1")
+    }
+    if self.negative and n % 2 == 0 {
+      return Invalid("a number below 0 has no root number {n}: only odd ones")
+    }
+    match n {
+      1 -> self
+      2 -> self.sqrt()
+      _ -> signed(self.negative, roots.nth_root(self.limbs, n))
+    }
+  }
+}

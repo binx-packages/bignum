@@ -1,0 +1,111 @@
+/*
+  integers/dividing.bx: the divisions of a BigInt, for each way to round.
+*/
+
+import integers.big_int.{BigInt, ONE, Whole, signed}
+import integers.rounding.{Rounding}
+import limbs.adding as limbs
+import limbs.dividing as division
+import limbs.shifting.{up}
+
+// A quotient, and what's left: number == quotient * divisor + remainder.
+type Divided {
+  quotient: BigInt
+  remainder: BigInt
+}
+
+extend BigInt {
+  /*
+    The quotient, toward zero, as `/` with two Ints: -7 / 2 is -3. Every division fails
+    (Invalid) when the divisor is 0.
+  */
+  fn divide(self, by: Whole) -> BigInt! {
+    self.divided(by, "down").quotient
+  }
+
+  // What divide leaves, with the sign of this number, as `%` with two Ints: -7 % 2 is -1.
+  fn remainder(self, by: Whole) -> BigInt! {
+    self.divided(by, "down").remainder
+  }
+
+  // What's left when it's never below zero: -7 modulo 2 is 1. Clocks and days of the week
+  // want this one.
+  fn modulo(self, by: Whole) -> BigInt! {
+    self.divided_euclid(by).remainder
+  }
+
+  // Both, rounding as you say: number.divided(12, "floor").
+  fn divided(self, by: Whole, rounding: Rounding) -> Divided! {
+    let b = by.big()
+    if b.is_zero() {
+      return Invalid("a number can't be divided by zero")
+    }
+    share(self, b, rounding)
+  }
+
+  // Both, with a remainder from 0 up, whatever the signs: Euclid's division.
+  fn divided_euclid(self, by: Whole) -> Divided! {
+    let b = by.big()
+    let found = self.divided(b, "down")
+    if not found.remainder.negative {
+      return found
+    }
+    if b.negative {
+      Divided(found.quotient.add(ONE), found.remainder.subtract(b))
+    } else {
+      Divided(found.quotient.subtract(ONE), found.remainder.add(b))
+    }
+  }
+
+  // Does the divisor go in it, with nothing left? Only 0 is a multiple of 0.
+  fn is_multiple_of(self, by: Whole) -> Bool {
+    let b = by.big()
+    b.is_zero() ? self.is_zero() : division.divide(self.limbs, b.limbs).remainder.len() == 0
+  }
+
+  // Divided by a number that's not 0 and goes in it exactly: what a fraction does.
+  fn without(self, shared: BigInt) -> BigInt {
+    share(self, shared, "down").quotient
+  }
+
+  // The multiple of `of` that's nearest, rounding as you say: 23 to the next 5 is
+  // number.to_multiple(5, "ceiling").
+  fn to_multiple(self, of: Whole, rounding: Rounding) -> BigInt! {
+    self.divided(of, rounding).quotient.multiply(of)
+  }
+}
+
+// a divided by b, which isn't 0.
+fn share(a: BigInt, b: BigInt, rounding: Rounding) -> Divided {
+  let found = division.divide(a.limbs, b.limbs)
+  let negative = a.negative != b.negative
+  let rest = signed(a.negative, found.remainder)
+  if found.remainder.len() == 0 or not goes_on(found, b.limbs, rounding, negative) {
+    return Divided(signed(negative, found.quotient), rest)
+  }
+
+  // One more, away from zero: a divisor less is left.
+  let quotient = BigInt(negative, limbs.add(found.quotient, [1]))
+  Divided(quotient, negative ? rest.add(b) : rest.subtract(b))
+}
+
+// Does the quotient go one further from zero, when something is left?
+private fn goes_on(found: division.Division, by: List[Int], rounding: Rounding, negative: Bool) -> Bool {
+  match rounding {
+    Down -> false
+    Up -> true
+    Floor -> negative
+    Ceiling -> not negative
+    HalfUp -> against_half(found, by) >= 0
+    HalfDown -> against_half(found, by) > 0
+    HalfEven -> {
+      let half = against_half(found, by)
+      half > 0 or (half == 0 and found.quotient.len() > 0 and found.quotient[0] & 1 == 1)
+    }
+  }
+}
+
+// -1, 0 or 1: less than half of the divisor is left, half, or more.
+private fn against_half(found: division.Division, by: List[Int]) -> Int {
+  limbs.compare(up(found.remainder, 1), by)
+}

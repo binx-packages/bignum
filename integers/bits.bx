@@ -1,0 +1,117 @@
+/*
+  integers/bits.bx: the bits of a BigInt. A negative one reads as an Int does: with ones
+  for ever above its highest bit.
+*/
+
+import integers.big_int.{BigInt, ONE, Whole, signed}
+import integers.limits.{MOST_BITS, too_long}
+import limbs.adding as limbs
+import limbs.logic
+import limbs.shifting
+
+extend BigInt {
+  // How many bits its size needs: 255 needs 8, and so does -255. 0 needs none.
+  fn bit_length(self) -> Int {
+    shifting.bit_length(self.limbs)
+  }
+
+  // Times 2^count. Fails (Invalid) with a count below 0, or an answer over MOST_BITS.
+  fn shift_left(self, count: Int) -> BigInt! {
+    if count < 0 {
+      return Invalid("can't shift by {count} bits: a count is 0 or more")
+    }
+    if self.is_zero() {
+      return self
+    }
+    if count > MOST_BITS or self.bit_length() + count > MOST_BITS {
+      return too_long(MOST_BITS)
+    }
+    BigInt(self.negative, shifting.up(self.limbs, count))
+  }
+
+  // Divided by 2^count, to the number below, as `>>` with an Int: -5 by 1 is -3.
+  fn shift_right(self, count: Int) -> BigInt! {
+    if count < 0 {
+      return Invalid("can't shift by {count} bits: a count is 0 or more")
+    }
+    let found = shifting.down(self.limbs, count)
+    if self.negative and shifting.trailing_zeros(self.limbs) < count {
+      return BigInt(true, limbs.add(found, [1]))
+    }
+    signed(self.negative, found)
+  }
+
+  // The bits that both have.
+  fn bit_and(self, other: Whole) -> BigInt {
+    self.combined(other.big(), logic.AND)
+  }
+
+  // The bits that one of them has, or both.
+  fn bit_or(self, other: Whole) -> BigInt {
+    self.combined(other.big(), logic.OR)
+  }
+
+  // The bits that only one of them has.
+  fn bit_xor(self, other: Whole) -> BigInt {
+    self.combined(other.big(), logic.XOR)
+  }
+
+  // The bits of this number that the other doesn't have.
+  fn bit_and_not(self, other: Whole) -> BigInt {
+    self.combined(other.big(), logic.AND_NOT)
+  }
+
+  // Every bit turned over: -n - 1.
+  fn bit_not(self) -> BigInt {
+    self.negate().subtract(ONE)
+  }
+
+  // Bit i, counted from 0 at the lowest. None below 0.
+  fn bit(self, i: Int) -> Bool {
+    if i < 0 {
+      return false
+    }
+    if self.negative {
+      return not shifting.bit(limbs.subtract(self.limbs, [1]), i)
+    }
+    shifting.bit(self.limbs, i)
+  }
+
+  // The same number with bit i on, or off.
+  fn with_bit(self, i: Int, on: Bool) -> BigInt! {
+    if i >= 0 and self.bit(i) == on {
+      return self
+    }
+    self.with_bit_turned(i)
+  }
+
+  // The same number with bit i turned over.
+  fn with_bit_turned(self, i: Int) -> BigInt! {
+    if i < 0 {
+      return Invalid("there's no bit {i}: the lowest is 0")
+    }
+    self.bit_xor(ONE.shift_left(i))
+  }
+
+  // How many zeros it ends with, in base 2: 40 is 101000, so 3. 0 for 0.
+  fn trailing_zeros(self) -> Int {
+    shifting.trailing_zeros(self.limbs)
+  }
+
+  // How many ones it ends with, in base 2: 7 has 3, and -1 has no end of them, so 0.
+  fn trailing_ones(self) -> Int {
+    self.bit_not().trailing_zeros()
+  }
+
+  // How many ones its size has, in base 2: 255 has 8, and so has -255.
+  fn count_ones(self) -> Int {
+    shifting.count_ones(self.limbs)
+  }
+
+  private fn combined(self, other: BigInt, table: logic.Table) -> BigInt {
+    signed(
+      table.of(self.negative, other.negative),
+      logic.combined(self.limbs, self.negative, other.limbs, other.negative, table),
+    )
+  }
+}

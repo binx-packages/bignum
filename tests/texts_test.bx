@@ -1,0 +1,43 @@
+/*
+  tests/texts_test.bx: numbers as text, bytes and Floats, against Python's.
+*/
+
+import bignum
+import math
+import tests.tools.vectors.{cases, float_bits}
+
+fn test_texts() -> ! {
+  for c in cases("texts")? {
+    let a = c.number(0)?
+    match c.name {
+      "text" -> {
+        let base = c.count(1)
+        c.expect(0, a.text_base(base)?)
+        assert_eq(bignum.parse_base(c.answers[0], base)?, a)
+        assert_eq(bignum.parse_base(c.answers[0].upper(), base)?, a)
+        assert_eq(bignum.from_digits(a.digits(base)?, base)?, a.abs())
+        assert_eq(bignum.from_digits(a.digits(base * 7)?, base * 7)?, a.abs())
+      }
+
+      "bytes" -> {
+        c.expect(0, a.to_signed_bytes("big").hex())
+        let small = a.to_bytes("little").hex()
+        c.expect(1, small == "" ? "-" : small)
+        assert_eq(bignum.from_signed_bytes(a.to_signed_bytes("big"), "big"), a)
+        assert_eq(bignum.from_signed_bytes(a.to_signed_bytes("little"), "little"), a)
+        assert_eq(bignum.from_bytes(a.to_bytes("big"), "big"), a.abs())
+        assert_eq(bignum.from_bytes(a.to_bytes("little"), "little"), a.abs())
+        let wide = a.to_bytes("big").len() + 3
+        assert_eq(bignum.from_bytes(a.to_bytes_of(wide, "big")?, "big"), a.abs())
+      }
+
+      _ -> {
+        let x = a.to_float()
+        c.expect(0, float_bits(x)?)
+        if x.abs() < math.pow(2.0, 1000.0) {
+          assert_eq(bignum.from_float(x)?.to_float(), x)
+        }
+      }
+    }
+  }
+}

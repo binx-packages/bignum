@@ -1,0 +1,99 @@
+/*
+  limbs/shifting.bx: move the bits of a number up and down, and count them.
+*/
+
+import limbs.adding.{trimmed}
+import limbs.limb.{BITS, MASK}
+
+// How many bits an Int from 0 up needs: 5 needs 3, and 0 none.
+fn bits_of(n: Int) -> Int {
+  var left = n
+  var bits = 0
+  var step = 32
+  while step > 0 {
+    if left >> step > 0 {
+      left = left >> step
+      bits += step
+    }
+    step = step / 2
+  }
+  bits + left
+}
+
+// How many bits the number needs.
+fn bit_length(a: List[Int]) -> Int {
+  a.len() == 0 ? 0 : (a.len() - 1) * BITS + bits_of(a[a.len() - 1])
+}
+
+// a * 2^count.
+fn up(a: List[Int], count: Int) -> List[Int] {
+  a.len() == 0 or count == 0 ? a : trimmed(moved_up(a, count / BITS, count % BITS))
+}
+
+private fn moved_up(a: List[Int], limbs: Int, bits: Int) -> List[Int] {
+  let n = a.len()
+  var out = List.filled(limbs + n + 1, 0)
+  var carry = 0
+  for i in 0..n {
+    out[limbs + i] = ((a[i] << bits) & MASK) | carry
+    carry = a[i] >> (BITS - bits)
+  }
+  out[limbs + n] = carry
+  out
+}
+
+// a / 2^count, toward zero.
+fn down(a: List[Int], count: Int) -> List[Int] {
+  if count == 0 {
+    return a
+  }
+  if count / BITS >= a.len() {
+    return []
+  }
+  trimmed(moved_down(a, count / BITS, count % BITS))
+}
+
+private fn moved_down(a: List[Int], limbs: Int, bits: Int) -> List[Int] {
+  let n = a.len() - limbs
+  var out = List.filled(n, 0)
+  for i in 0..n - 1 {
+    out[i] = (a[limbs + i] >> bits) | ((a[limbs + i + 1] << (BITS - bits)) & MASK)
+  }
+  out[n - 1] = a[limbs + n - 1] >> bits
+  out
+}
+
+// How many zeros the number ends with, in base 2: 40 is 101000, so 3. 0 for zero.
+fn trailing_zeros(a: List[Int]) -> Int {
+  for i in 0..a.len() {
+    if a[i] != 0 {
+      var bits = 0
+      var limb = a[i]
+      while limb & 1 == 0 {
+        limb = limb >> 1
+        bits += 1
+      }
+      return i * BITS + bits
+    }
+  }
+  0
+}
+
+// How many bits are 1.
+fn count_ones(a: List[Int]) -> Int {
+  var total = 0
+  for i in 0..a.len() {
+    // Two at a time, then four, then eight, and the eights together.
+    var x = a[i]
+    x = x - ((x >> 1) & 0x5555555555555)
+    x = (x & 0x3333333333333) + ((x >> 2) & 0x3333333333333)
+    x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F
+    total += (x *% 0x0101010101010101) >> 56
+  }
+  total
+}
+
+// Bit `i`, counted from 0 at the lowest.
+fn bit(a: List[Int], i: Int) -> Bool {
+  i / BITS < a.len() and (a[i / BITS] >> (i % BITS)) & 1 == 1
+}

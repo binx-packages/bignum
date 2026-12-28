@@ -1,0 +1,205 @@
+/*
+  limbs/primes.bx: is a number prime? The test of Baillie, Pomerance, Selfridge and
+  Wagstaff: a strong test to the base 2 (Miller-Rabin) and a strong Lucas test. It says
+  yes for every prime. No other number that passes both has ever been found, and there's
+  none below 2^64 (Feitsma and Galway, 2013).
+*/
+
+import limbs.adding.{add, subtract}
+import limbs.common.{gcd_int}
+import limbs.dividing.{divide, divide_by_limb}
+import limbs.modulus.{Modulus, power_limb, times_limb}
+import limbs.multiplying.{square}
+import limbs.roots.{square_root}
+import limbs.shifting.{bit, bit_length, down, trailing_zeros}
+
+// The odd primes below 256.
+let SMALL = [3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97, 101, 103, 107, 109, 113, 127, 131, 137, 139, 149, 151, 157, 163, 167, 173, 179, 181, 191, 193, 197, 199, 211, 223, 227, 229, 233, 239, 241, 251]
+
+// The same multiplied together, as many at a time as fit in a limb.
+let PRODUCTS = [152125131763605, 133869006807307, 63009974049301, 581435566170103, 3617082248297669, 67998181313017, 175107974924611]
+
+fn is_prime(n: List[Int]) -> Bool {
+  if n.len() == 0 {
+    return false
+  }
+  if n.len() == 1 {
+    return is_prime_limb(n[0])
+  }
+  if n[0] & 1 == 0 or has_small_divisor(n) {
+    return false
+  }
+  let m = modulus.of(n)
+  passes(m, [2]) and passes_lucas(m)
+}
+
+// For a number below 2^52, a few bases leave no doubt: up to 23, they're enough below
+// 3,825,123,056,546,413,051 (Jiang and Deng, 2014).
+private fn is_prime_limb(n: Int) -> Bool {
+  if n < 3 or n & 1 == 0 {
+    return n == 2
+  }
+  for p in SMALL {
+    if n % p == 0 {
+      return n == p
+    }
+  }
+  if n < 66049 {
+    return true
+  }
+  for a in [2, 3, 5, 7, 11, 13, 17, 19, 23] {
+    if not passes_limb(n, a) {
+      return false
+    }
+  }
+  true
+}
+
+private fn has_small_divisor(n: List[Int]) -> Bool {
+  for product in PRODUCTS {
+    let rest = divide_by_limb(n, product).remainder
+    if rest.len() == 0 or gcd_int(product, rest[0]) != 1 {
+      return true
+    }
+  }
+  false
+}
+
+/*
+  Miller-Rabin with one base, for an odd n: with n - 1 = d * 2^r, a prime has base^d = 1,
+  or n - 1 among base^d, its square, the square of that... r times.
+*/
+fn passes(m: Modulus, base: List[Int]) -> Bool {
+  let less = subtract(m.value, [1])
+  let r = trailing_zeros(less)
+  var x = m.power(m.into(base), down(less, r))
+  if m.out(x) == [1] {
+    return true
+  }
+  for i in 0..r {
+    if m.out(x) == less {
+      return true
+    }
+    x = m.squared(x)
+  }
+  false
+}
+
+private fn passes_limb(n: Int, base: Int) -> Bool {
+  let r = trailing_zeros([n - 1])
+  let inverse = 1.0 / n.to_float()
+  var x = power_limb(base, [(n - 1) >> r], n)
+  if x == 1 {
+    return true
+  }
+  for i in 0..r {
+    if x == n - 1 {
+      return true
+    }
+    x = times_limb(x, x, n, inverse)
+  }
+  false
+}
+
+/*
+  The strong Lucas test with Q = 1 ("extra strong": Mo and Jones, Grantham). V(0) = 2,
+  V(1) = P, V(k + 1) = P * V(k) - V(k - 1), for the first P from 3 whose P * P - 4 is no
+  square modulo n. With n + 1 = d * 2^r, a prime has V(d) = 2 or -2 with U(d) = 0, or
+  a 0 among V(d), V(2d), V(4d)... For an odd n without small divisors.
+*/
+fn passes_lucas(m: Modulus) -> Bool {
+  let n = m.value
+  var p = 3
+  while true {
+    let j = jacobi([p * p - 4], n)
+    if j < 0 {
+      break
+    }
+    // A square never has such a P. It takes 1 or 2 turns for the others, mostly.
+    if p == 40 and square(square_root(n)) == n {
+      return false
+    }
+    p += 1
+  }
+
+  let more = add(n, [1])
+  let r = trailing_zeros(more)
+  let d = down(more, r)
+
+  // V(k) and V(k + 1), from the highest bit of d to the lowest.
+  let two = m.into([2])
+  let first = m.into([p])
+  var v = two
+  var w = first
+  var i = bit_length(d) - 1
+  while i >= 0 {
+    let both = m.minus(m.times(v, w), first)
+    if bit(d, i) {
+      v = both
+      w = m.minus(m.squared(w), two)
+    } else {
+      w = both
+      v = m.minus(m.squared(v), two)
+    }
+    i -= 1
+  }
+
+  let ended = m.out(v)
+  if ended == [2] or ended == subtract(n, [2]) {
+    // U(d) is (2 * V(d + 1) - P * V(d)) / (P * P - 4).
+    if m.out(m.plus(w, w)) == m.out(m.times(first, v)) {
+      return true
+    }
+  }
+  for k in 0..r {
+    if m.out(v).len() == 0 {
+      return true
+    }
+    v = m.minus(m.squared(v), two)
+  }
+  false
+}
+
+/*
+  Jacobi's symbol of a over an odd n: 0 when they have a divisor in common, and for a
+  prime n, 1 when a is a square modulo n and -1 when it isn't.
+*/
+fn jacobi(a: List[Int], n: List[Int]) -> Int {
+  var x = divide(a, n).remainder
+  var y = n
+  var sign = 1
+  while x.len() > 0 {
+    let zeros = trailing_zeros(x)
+    x = down(x, zeros)
+    if zeros & 1 == 1 and (y[0] & 7 == 3 or y[0] & 7 == 5) {
+      sign = -sign
+    }
+    if x[0] & 3 == 3 and y[0] & 3 == 3 {
+      sign = -sign
+    }
+    let rest = divide(y, x).remainder
+    y = x
+    x = rest
+  }
+  y == [1] ? sign : 0
+}
+
+// What each small prime leaves of n.
+fn small_rests(n: List[Int]) -> List[Int] {
+  var out: List[Int] = []
+  for p in SMALL {
+    let rest = divide_by_limb(n, p).remainder
+    out.push(rest.len() == 0 ? 0 : rest[0])
+  }
+  out
+}
+
+// Does no small prime go in n + step? For an n above them all.
+fn may_be_prime(rests: List[Int], step: Int) -> Bool {
+  for i in 0..rests.len() {
+    if (rests[i] + step) % SMALL[i] == 0 {
+      return false
+    }
+  }
+  true
+}

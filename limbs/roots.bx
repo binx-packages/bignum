@@ -1,0 +1,65 @@
+/*
+  limbs/roots.bx: square roots and nth roots of numbers without a sign, down to the
+  whole number below.
+*/
+
+import limbs.adding.{add, compare, part, subtract}
+import limbs.dividing.{divide, divide_by_limb}
+import limbs.limb.{BITS}
+import limbs.multiplying.{multiply, power, square}
+import limbs.shifting.{bit_length, bits_of, down, up}
+import math
+
+/*
+  The square root. Each turn has twice as many right bits as the one before: from the
+  root of the highest bits, one step of Newton with a division just as long as needed. The
+  answer is then right, or 1 too many.
+*/
+fn square_root(a: List[Int]) -> List[Int] {
+  if a.len() == 0 {
+    return []
+  }
+  let half = (bit_length(a) - 1) / 2
+  var root = [1]
+  var known = 0
+  var i = bits_of(half) - 1
+  while i >= 0 {
+    let before = known
+    known = half >> i
+    let high = down(a, 2 * half - before - known + 1)
+    root = add(up(root, known - before - 1), divide(high, root).quotient)
+    i -= 1
+  }
+  compare(square(root), a) > 0 ? subtract(root, [1]) : root
+}
+
+/*
+  The nth root, for an n of 2 or more. Newton's steps go down to it from a number that's
+  sure to be above, and near: 2 to the logarithm of a over n, from Floats, and a little.
+*/
+fn nth_root(a: List[Int], n: Int) -> List[Int] {
+  let bits = bit_length(a)
+  if bits <= n {
+    return a.len() == 0 ? [] : [1]
+  }
+  let top = down(a, bits - 52 > 0 ? bits - 52 : 0)
+  let rest = bits - bit_length(top)
+  let log = (math.log2((top[0] + 1).to_float()) + rest.to_float()) / n.to_float()
+  let whole = log.floor()
+  let near = (math.pow(2.0, log - whole + 50.0) * 1.000001).to_int() ?? 0
+  let places = (whole.to_int() ?? 0) - 50
+  var root = add(places >= 0 ? up(from_int(near), places) : down(from_int(near), -places), [1])
+  while true {
+    // ((n - 1) * root + a / root^(n - 1)) / n
+    let share = divide(a, power(root, n - 1)).quotient
+    let next = divide_by_limb(add(multiply(root, [n - 1]), share), n).quotient
+    if compare(next, root) >= 0 {
+      return root
+    }
+    root = next
+  }
+}
+
+private fn from_int(n: Int) -> List[Int] {
+  part([n & 0xFFFFFFFFFFFFF, n >> BITS], 0, 2)
+}

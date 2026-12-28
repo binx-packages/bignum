@@ -1,0 +1,26 @@
+/*
+  integers/rounding.bx: which whole number a division or a fraction becomes.
+*/
+
+enum Rounding {
+  // Toward zero: 2.9 is 2, and -2.9 is -2. What `/` does with two Ints.
+  Down = "down"
+
+  // Away from zero: 2.1 is 3, and -2.1 is -3.
+  Up = "up"
+
+  // To the number below: -2.1 is -3.
+  Floor = "floor"
+
+  // To the number above: -2.9 is -2.
+  Ceiling = "ceiling"
+
+  // To the nearest, and 2.5 to 3, -2.5 to -3: what people learn at school.
+  HalfUp = "half-up"
+
+  // To the nearest, and 2.5 to 2, -2.5 to -2.
+  HalfDown = "half-down"
+
+  // To the nearest, and 2.5 to 2, 3.5 to 4: what banks do.
+  HalfEven = "half-even"
+}

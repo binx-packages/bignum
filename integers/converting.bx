@@ -1,0 +1,124 @@
+/*
+  integers/converting.bx: a BigInt from the other types, and back.
+*/
+
+import integers.big_int.{BigInt, of, signed}
+import limbs.adding as limbs
+import limbs.floats
+import limbs.reading
+import limbs.shifting
+import limbs.writing
+
+// The order of the bytes of a number in a file or on the network.
+enum ByteOrder {
+  // The highest first: network protocols, keys, Java, and how people write numbers.
+  BigEndian = "big"
+
+  // The lowest first: how Intel, AMD and ARM processors keep them.
+  LittleEndian = "little"
+}
+
+extend BigInt {
+  // The number as an Int, or none when it doesn't fit.
+  fn to_int(self) -> Int? {
+    if self.bit_length() <= 63 {
+      let size = floats.lowest(self.limbs)
+      return self.negative ? -size : size
+    }
+    // The smallest Int is one further from zero than the biggest.
+    if self.negative and self.limbs == [0, 2048] {
+      return -9223372036854775807 - 1
+    }
+    none
+  }
+
+  // The number as a Decimal, or none when it has more than 38 digits.
+  fn to_decimal(self) -> Decimal? {
+    if self.bit_length() > 127 {
+      return none
+    }
+    self.text().to_decimal()
+  }
+
+  // The nearest Float, and of two, the even one. inf or -inf when it's over the biggest.
+  fn to_float(self) -> Float {
+    let size = floats.nearest(self.limbs, 0, false)
+    self.negative ? -size : size
+  }
+
+  // Its size in bytes, without the sign and without zeros in front: 0 has none.
+  fn to_bytes(self, order: ByteOrder) -> Bytes {
+    bytes_of(self.limbs, (self.bit_length() + 7) / 8, order)
+  }
+
+  // The same with zeros up to `count` bytes, for a format whose numbers have a fixed size.
+  // Fails (Invalid) when they aren't enough.
+  fn to_bytes_of(self, count: Int, order: ByteOrder) -> Bytes! {
+    if count < (self.bit_length() + 7) / 8 {
+      return Invalid("the number needs {(self.bit_length() + 7) / 8} bytes, more than {count}")
+    }
+    bytes_of(self.limbs, count, order)
+  }
+
+  // With its sign, as an Int is kept (two's complement), in as few bytes as it can: the
+  // highest bit is 1 when it's below 0. What certificates and Java's BigInteger have.
+  fn to_signed_bytes(self, order: ByteOrder) -> Bytes {
+    if not self.negative {
+      return bytes_of(self.limbs, self.bit_length() / 8 + 1, order)
+    }
+    let bits = shifting.bit_length(limbs.subtract(self.limbs, [1]))
+    let count = bits / 8 + 1
+    bytes_of(limbs.subtract(shifting.up([1], 8 * count), self.limbs), count, order)
+  }
+}
+
+private fn bytes_of(size: List[Int], count: Int, order: ByteOrder) -> Bytes {
+  var out = writing.unpacked(size, 8, count)
+  if order == LittleEndian {
+    out.reverse()
+  }
+  out.to_bytes()
+}
+
+// The number that these bytes are, from 0 up.
+fn from_bytes(bytes: Bytes, order: ByteOrder) -> BigInt {
+  var digits = bytes.to_list()
+  if order == LittleEndian {
+    digits.reverse()
+  }
+  signed(false, reading.read(digits, 256))
+}
+
+// The number that these bytes are, as an Int is kept (two's complement): below 0 when
+// the highest bit is 1.
+fn from_signed_bytes(bytes: Bytes, order: ByteOrder) -> BigInt {
+  let size = from_bytes(bytes, order)
+  if bytes.len() == 0 or bytes.byte(order == BigEndian ? 0 : bytes.len() - 1) < 128 {
+    return size
+  }
+  size.subtract(BigInt(false, shifting.up([1], 8 * bytes.len())))
+}
+
+// The number that a Float is. Fails (Invalid) when it isn't a whole one: 2.5, NaN, inf.
+fn from_float(x: Float) -> BigInt! {
+  if x.is_nan() or x.abs() > 1.7976931348623157e308 or x.trunc() != x {
+    return Invalid("{x} isn't a whole number")
+  }
+  let parts = floats.parts(x)
+  let size = of(parts[0]).limbs
+  signed(x < 0.0, parts[1] >= 0 ? shifting.up(size, parts[1]) : shifting.down(size, -parts[1]))
+}
+
+// The number that a Decimal is. Fails (Invalid) when it isn't a whole one: 19.99.
+fn from_decimal(d: Decimal) -> BigInt! {
+  if d.trunc(0) != d {
+    return Invalid("{d} isn't a whole number")
+  }
+  let text = "{d.trunc(0)}"
+  let negative = text.starts_with("-")
+  var digits: List[Byte] = []
+  for i in (negative ? 1 : 0)..text.len() {
+    digits.push(text.byte(i) - 48)
+  }
+  signed(negative, reading.read(digits, 10))
+}

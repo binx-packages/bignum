@@ -1,0 +1,242 @@
+/*
+  fractions/fraction.bx: Fraction, an exact number written as one whole number over
+  another: a third is a third, not 0.3333.
+*/
+
+import fractions.{decimals}
+import integers.big_int.{BigInt, ONE, of}
+import integers.dividing.{share}
+import integers.limits.{MOST_BITS, too_long}
+import integers.rounding.{Rounding}
+
+/*
+  What the functions of a Fraction take beside another one: a whole number or a Decimal,
+  so that f.add(1) works. (A Float isn't there: what it says it is, 0.1, isn't what it is.
+  bignum.fraction_from_float says which one.)
+*/
+interface Exact {
+  fn fraction(self) -> Fraction
+}
+
+extend Int implements Exact {
+  fn fraction(self) -> Fraction {
+    Fraction(of(self), ONE)
+  }
+}
+
+extend BigInt implements Exact {
+  fn fraction(self) -> Fraction {
+    Fraction(self, ONE)
+  }
+}
+
+extend Decimal implements Exact {
+  fn fraction(self) -> Fraction {
+    decimals.of_decimal(self)
+  }
+}
+
+/*
+  Make one with bignum.fraction(3, 4)? or bignum.parse_fraction("0.75")?, never by hand:
+  the denominator is 1 or more, and the two have no divisor in common. So each value has
+  one form, and == compares two of them.
+*/
+type Fraction implements Exact {
+  numerator: BigInt
+  denominator: BigInt
+
+  fn fraction(self) -> Fraction {
+    self
+  }
+
+  // ================================================================ its sign
+
+  // -1, 0 or 1.
+  fn sign(self) -> Int {
+    self.numerator.sign()
+  }
+
+  fn is_zero(self) -> Bool {
+    self.numerator.is_zero()
+  }
+
+  fn is_negative(self) -> Bool {
+    self.numerator.is_negative()
+  }
+
+  fn is_positive(self) -> Bool {
+    self.numerator.is_positive()
+  }
+
+  // Is it a whole number?
+  fn is_whole(self) -> Bool {
+    self.denominator == ONE
+  }
+
+  // Without the sign: 3/4 for -3/4.
+  fn abs(self) -> Fraction {
+    Fraction(self.numerator.abs(), self.denominator)
+  }
+
+  // -3/4 for 3/4, and 3/4 for -3/4.
+  fn negate(self) -> Fraction {
+    Fraction(self.numerator.negate(), self.denominator)
+  }
+
+  // 4/3 for 3/4. Fails (Invalid) for 0.
+  fn reciprocal(self) -> Fraction! {
+    if self.is_zero() {
+      return Invalid("0 has no reciprocal: nothing times 0 is 1")
+    }
+    self.turned_over()
+  }
+
+  private fn turned_over(self) -> Fraction {
+    if self.is_negative() {
+      return Fraction(self.denominator.negate(), self.numerator.abs())
+    }
+    Fraction(self.denominator, self.numerator)
+  }
+
+  // ================================================================ comparing
+
+  // -1, 0 or 1: smaller than the other, the same, or bigger.
+  fn compare(self, other: Exact) -> Int {
+    let b = other.fraction()
+    if self.denominator == b.denominator {
+      return self.numerator.compare(b.numerator)
+    }
+    self.numerator.multiply(b.denominator).compare(b.numerator.multiply(self.denominator))
+  }
+
+  // f == other for two Fractions; this one takes a whole number or a Decimal too.
+  fn equals(self, other: Exact) -> Bool {
+    self == other.fraction()
+  }
+
+  fn less_than(self, other: Exact) -> Bool {
+    self.compare(other) < 0
+  }
+
+  fn greater_than(self, other: Exact) -> Bool {
+    self.compare(other) > 0
+  }
+
+  fn at_least(self, other: Exact) -> Bool {
+    self.compare(other) >= 0
+  }
+
+  fn at_most(self, other: Exact) -> Bool {
+    self.compare(other) <= 0
+  }
+
+  // The smaller of the two.
+  fn min(self, other: Exact) -> Fraction {
+    self.compare(other) <= 0 ? self : other.fraction()
+  }
+
+  // The bigger of the two.
+  fn max(self, other: Exact) -> Fraction {
+    self.compare(other) >= 0 ? self : other.fraction()
+  }
+
+  // ================================================================ calculating
+
+  fn add(self, other: Exact) -> Fraction {
+    let b = other.fraction()
+    if self.denominator == b.denominator {
+      return reduced(self.numerator.add(b.numerator), self.denominator)
+    }
+    reduced(
+      self.numerator.multiply(b.denominator).add(b.numerator.multiply(self.denominator)),
+      self.denominator.multiply(b.denominator),
+    )
+  }
+
+  fn subtract(self, other: Exact) -> Fraction {
+    self.add(other.fraction().negate())
+  }
+
+  fn multiply(self, other: Exact) -> Fraction {
+    let b = other.fraction()
+    reduced(self.numerator.multiply(b.numerator), self.denominator.multiply(b.denominator))
+  }
+
+  // Fails (Invalid) when the divisor is 0.
+  fn divide(self, by: Exact) -> Fraction! {
+    let b = by.fraction()
+    if b.is_zero() {
+      return Invalid("a number can't be divided by zero")
+    }
+    self.multiply(b.turned_over())
+  }
+
+  // What's left after taking the divisor off a whole number of times, with the sign of
+  // this number: 7/2 leaves 1/2 by 1.
+  fn remainder(self, by: Exact) -> Fraction! {
+    let b = by.fraction()
+    self.subtract(b.multiply(self.divide(b).round("down")))
+  }
+
+  // Multiplied by itself: power(2) of 3/4 is 9/16, and power(-1) is 4/3. Fails (Invalid)
+  // for a power below 0 of 0, and when an answer would be too long.
+  fn power(self, exponent: Int) -> Fraction! {
+    if exponent < 0 {
+      if exponent < -MOST_BITS {
+        return too_long(MOST_BITS).fraction()
+      }
+      return self.reciprocal().power(-exponent)
+    }
+    Fraction(self.numerator.power(exponent), self.denominator.power(exponent))
+  }
+
+  // ================================================================ whole numbers
+
+  // The whole number it becomes, rounding as you say: f.round("half-up").
+  fn round(self, rounding: Rounding) -> BigInt {
+    share(self.numerator, self.denominator, rounding).quotient
+  }
+
+  // The whole number below, or itself: -7/2 gives -4.
+  fn floor(self) -> BigInt {
+    self.round("floor")
+  }
+
+  // The whole number above, or itself: -7/2 gives -3.
+  fn ceil(self) -> BigInt {
+    self.round("ceiling")
+  }
+
+  // The whole number toward zero: -7/2 gives -3.
+  fn trunc(self) -> BigInt {
+    self.round("down")
+  }
+
+  // What trunc cuts, with its sign: -7/2 gives -1/2.
+  fn after_point(self) -> Fraction {
+    self.subtract(self.trunc())
+  }
+}
+
+/*
+  A numerator over a denominator, in its shortest form: 6 and -8 give -3/4. Fails
+  (Invalid) when the denominator is 0.
+*/
+fn over(numerator: BigInt, denominator: BigInt) -> Fraction! {
+  if denominator.is_zero() {
+    return Invalid("a fraction can't have 0 below its line")
+  }
+  denominator.is_negative() ? reduced(numerator.negate(), denominator.abs()) : reduced(numerator, denominator)
+}
+
+// Without the divisors that both have, for a denominator from 1 up.
+fn reduced(numerator: BigInt, denominator: BigInt) -> Fraction {
+  if denominator == ONE {
+    return Fraction(numerator, ONE)
+  }
+  let shared = numerator.gcd(denominator)
+  if shared == ONE {
+    return Fraction(numerator, denominator)
+  }
+  Fraction(numerator.without(shared), denominator.without(shared))
+}

@@ -1,0 +1,276 @@
+/*
+  limbs/multiplying.bx: multiply numbers without a sign, the way that's fastest for
+  their size.
+
+    up to 4 limbs      column by column, no memory but the answer's
+    up to ROWS         the school's way, four rows at a time
+    up to FOURIER      cut in halves (Karatsuba): three products instead of four
+    more               a Fourier transform (limbs/fourier.bx)
+    over 65,536 limbs  halves again, down to what a transform can take
+
+  The sizes count the limbs of the shorter number, and were measured: bench/sizes.bx.
+*/
+
+import limbs.adding.{add, joined, part, subtract, trimmed}
+import limbs.fourier.{MOST_FOURIER, fourier_multiply, fourier_square}
+import limbs.limb.{BITS, MASK, above}
+
+let ROWS = 96
+let FOURIER = 240
+
+// The same for a square, whose rows cost less.
+let SQUARE_ROWS = 112
+let SQUARE_FOURIER = 280
+
+// a * b.
+fn multiply(a: List[Int], b: List[Int]) -> List[Int] {
+  a.len() >= b.len() ? multiply_shorter(a, b) : multiply_shorter(b, a)
+}
+
+// a * b, when b has no more limbs than a.
+private fn multiply_shorter(a: List[Int], b: List[Int]) -> List[Int] {
+  let m = b.len()
+  if m == 0 {
+    return []
+  }
+  if m <= 4 {
+    return trimmed(columns(a, b))
+  }
+  if m <= ROWS {
+    return trimmed(rows(a, b))
+  }
+  if a.len() > 2 * m {
+    return in_slices(a, b)
+  }
+  if m >= FOURIER and a.len() + m <= MOST_FOURIER {
+    return trimmed(fourier_multiply(a, b))
+  }
+  in_halves(a, b)
+}
+
+// a * a.
+fn square(a: List[Int]) -> List[Int] {
+  let n = a.len()
+  if n <= 4 {
+    return multiply_shorter(a, a)
+  }
+  if n <= SQUARE_ROWS {
+    return trimmed(square_rows(a))
+  }
+  if n >= SQUARE_FOURIER and 2 * n <= MOST_FOURIER {
+    return trimmed(fourier_square(a))
+  }
+
+  // (a1 * x + a0)^2, where 2 * a1 * a0 is (a1 + a0)^2 - a1^2 - a0^2.
+  let half = (n + 1) / 2
+  let a0 = part(a, 0, half)
+  let a1 = part(a, half, n)
+  let low = square(a0)
+  let high = square(a1)
+  put_halves(low, square(add(a0, a1)), high, half)
+}
+
+// a^count.
+fn power(a: List[Int], count: Int) -> List[Int] {
+  if count == 0 {
+    return [1]
+  }
+  var bit = 1
+  while bit <= count / 2 {
+    bit = bit * 2
+  }
+  var out = a
+  while bit > 1 {
+    bit = bit / 2
+    out = square(out)
+    if count & bit != 0 {
+      out = multiply(out, a)
+    }
+  }
+  out
+}
+
+// A long a in pieces as long as b.
+private fn in_slices(a: List[Int], b: List[Int]) -> List[Int] {
+  var out: List[Int] = []
+  var at = (a.len() - 1) / b.len() * b.len()
+  while at >= 0 {
+    let piece = multiply(part(a, at, at + b.len()), b)
+    out = add(joined([], out, b.len()), piece)
+    at -= b.len()
+  }
+  out
+}
+
+/*
+  Karatsuba: a = a1 * x + a0 and b = b1 * x + b0 need three products of half the size,
+  as a1 * b0 + a0 * b1 is (a1 + a0) * (b1 + b0) - a1 * b1 - a0 * b0.
+*/
+private fn in_halves(a: List[Int], b: List[Int]) -> List[Int] {
+  let half = (a.len() + 1) / 2
+  let a0 = part(a, 0, half)
+  let a1 = part(a, half, a.len())
+  let b0 = part(b, 0, half)
+  let b1 = part(b, half, b.len())
+  put_halves(multiply(a0, b0), multiply(add(a0, a1), add(b0, b1)), multiply(a1, b1), half)
+}
+
+// The three products of in_halves, put in their places.
+private fn put_halves(low: List[Int], sums: List[Int], high: List[Int], half: Int) -> List[Int] {
+  let middle = subtract(subtract(sums, low), high)
+  add(joined(low, high, 2 * half), joined([], middle, half))
+}
+
+// Column by column, for a b of a few limbs.
+private fn columns(a: List[Int], b: List[Int]) -> List[Int] {
+  let n = a.len()
+  let m = b.len()
+  var out = List.filled(n + m, 0)
+  var carry = 0
+  for k in 0..n + m - 1 {
+    let from = k >= n ? k - n + 1 : 0
+    let to = k < m ? k + 1 : m
+    var low = 0
+    var near = 0.0
+    for i in from..to {
+      low = low +% a[k - i] *% b[i]
+      near += a[k - i].to_float() * b[i].to_float()
+    }
+    let s = (low & MASK) + carry
+    out[k] = s & MASK
+    carry = (s >> BITS) + (low >> BITS) + (above(low, near) << 12)
+  }
+  out[n + m - 1] = carry
+  out
+}
+
+/*
+  The school's way, for a b of 4 to MOST_ROWS limbs: four limbs of b at a time, all
+  along a. The sums stay as they are, low bits and Floats apart, until the end.
+*/
+fn rows(a: List[Int], b: List[Int]) -> List[Int] {
+  let n = a.len()
+  let m = b.len()
+
+  // a, and the same as Floats, with 3 zeros at both ends.
+  var x = List.filled(n + 6, 0)
+  var y: List[Float] = List.filled(n + 6, 0.0)
+  for j in 0..n {
+    x[j + 3] = a[j]
+    y[j + 3] = a[j].to_float()
+  }
+
+  var low = List.filled(n + m, 0)
+  var near: List[Float] = List.filled(n + m, 0.0)
+  var i = 0
+  while i + 4 <= m {
+    let b0 = b[i]
+    let b1 = b[i + 1]
+    let b2 = b[i + 2]
+    let b3 = b[i + 3]
+    for j in 0..n + 3 {
+      low[i + j] = low[i + j] +% b0 *% x[j + 3] +% b1 *% x[j + 2] +% b2 *% x[j + 1] +% b3 *% x[j]
+    }
+    let f0 = b0.to_float()
+    let f1 = b1.to_float()
+    let f2 = b2.to_float()
+    let f3 = b3.to_float()
+    for j in 0..n + 3 {
+      near[i + j] = near[i + j] + ((f0 * y[j + 3] + f1 * y[j + 2]) + (f2 * y[j + 1] + f3 * y[j]))
+    }
+    i += 4
+  }
+  while i < m {
+    let b0 = b[i]
+    for j in 0..n {
+      low[i + j] = low[i + j] +% b0 *% x[j + 3]
+    }
+    let f0 = b0.to_float()
+    for j in 0..n {
+      near[i + j] = near[i + j] + f0 * y[j + 3]
+    }
+    i += 1
+  }
+
+  var carry = 0
+  for k in 0..n + m {
+    let l = low[k]
+    let s = (l & MASK) + carry
+    low[k] = s & MASK
+    carry = (s >> BITS) + (l >> BITS) + (above(l, near[k]) << 12)
+  }
+  low
+}
+
+// a * a, the same way: each product of two different limbs is worked out once.
+fn square_rows(a: List[Int]) -> List[Int] {
+  let n = a.len()
+  var x = List.filled(n + 6, 0)
+  var y: List[Float] = List.filled(n + 6, 0.0)
+  for j in 0..n {
+    x[j + 3] = a[j]
+    y[j + 3] = a[j].to_float()
+  }
+
+  var low = List.filled(2 * n, 0)
+  var near: List[Float] = List.filled(2 * n, 0.0)
+  var i = 0
+  while i + 4 <= n {
+    let a0 = a[i]
+    let a1 = a[i + 1]
+    let a2 = a[i + 2]
+    let a3 = a[i + 3]
+    let f0 = a0.to_float()
+    let f1 = a1.to_float()
+    let f2 = a2.to_float()
+    let f3 = a3.to_float()
+
+    // The six products inside these four limbs.
+    low[2 * i + 1] = low[2 * i + 1] +% a0 *% a1
+    low[2 * i + 2] = low[2 * i + 2] +% a0 *% a2
+    low[2 * i + 3] = low[2 * i + 3] +% a0 *% a3 +% a1 *% a2
+    low[2 * i + 4] = low[2 * i + 4] +% a1 *% a3
+    low[2 * i + 5] = low[2 * i + 5] +% a2 *% a3
+    near[2 * i + 1] = near[2 * i + 1] + f0 * f1
+    near[2 * i + 2] = near[2 * i + 2] + f0 * f2
+    near[2 * i + 3] = near[2 * i + 3] + (f0 * f3 + f1 * f2)
+    near[2 * i + 4] = near[2 * i + 4] + f1 * f3
+    near[2 * i + 5] = near[2 * i + 5] + f2 * f3
+
+    // And with every limb above them: these four are done, so they become the zeros.
+    for j in i..i + 4 {
+      x[j + 3] = 0
+      y[j + 3] = 0.0
+    }
+    for j in i + 4..n + 3 {
+      low[i + j] = low[i + j] +% a0 *% x[j + 3] +% a1 *% x[j + 2] +% a2 *% x[j + 1] +% a3 *% x[j]
+    }
+    for j in i + 4..n + 3 {
+      near[i + j] = near[i + j] + ((f0 * y[j + 3] + f1 * y[j + 2]) + (f2 * y[j + 1] + f3 * y[j]))
+    }
+    i += 4
+  }
+  while i < n {
+    for j in i + 1..n {
+      low[i + j] = low[i + j] +% a[i] *% a[j]
+      near[i + j] = near[i + j] + a[i].to_float() * a[j].to_float()
+    }
+    i += 1
+  }
+
+  // Twice all that, and the squares.
+  var carry = 0
+  for k in 0..n {
+    let f = a[k].to_float()
+    let l = low[2 * k] +% low[2 * k] +% a[k] *% a[k]
+    let s = (l & MASK) + carry
+    low[2 * k] = s & MASK
+    carry = (s >> BITS) + (l >> BITS) + (above(l, near[2 * k] + near[2 * k] + f * f) << 12)
+
+    let h = low[2 * k + 1] +% low[2 * k + 1]
+    let t = (h & MASK) + carry
+    low[2 * k + 1] = t & MASK
+    carry = (t >> BITS) + (h >> BITS) + (above(h, near[2 * k + 1] + near[2 * k + 1]) << 12)
+  }
+  low
+}

@@ -1,0 +1,286 @@
+/*
+  limbs/modulus.bx: products and powers modulo a number.
+
+  A Modulus prepares what each product needs, once. For an odd one of up to 112 limbs
+  (5,824 bits), that's Montgomery's way: a number x is kept as x * 2^(52 * n) modulo m,
+  and a product takes multiples of m off from the lowest limb up, where the next limb of
+  the multiple is one product away. The others multiply by the inverse of the modulus
+  (limbs/dividing.bx).
+*/
+
+import limbs.adding.{add, compare, subtract, trimmed}
+import limbs.dividing.{NEWTON, divide, divide_by_inverse, divide_ready, inverse_of}
+import limbs.limb.{BITS, MASK, MOST_ROWS, above}
+import limbs.multiplying.{multiply, square}
+import limbs.shifting.{bit_length, bits_of, up}
+
+type Modulus {
+  value: List[Int]
+
+  // Montgomery's way: -1 / value modulo 2^52, or 0 for the other way.
+  factor: Int
+  turn: List[Int]
+
+  // The other way: the modulus moved up, and its inverse if it's a long one.
+  ready: List[Int]
+  inverse: List[Int]
+
+  // A number, below the modulus or not, in the form that `times` takes.
+  fn into(self, a: List[Int]) -> List[Int] {
+    let rest = divide(a, self.value).remainder
+    self.factor == 0 ? rest : self.times(rest, self.turn)
+  }
+
+  // Back to a number from 0 up, below the modulus.
+  fn out(self, a: List[Int]) -> List[Int] {
+    self.factor == 0 ? divide(a, self.value).remainder : trimmed(reduced(a, self.value, self.factor))
+  }
+
+  fn times(self, a: List[Int], b: List[Int]) -> List[Int] {
+    self.settled(multiply(a, b))
+  }
+
+  fn squared(self, a: List[Int]) -> List[Int] {
+    self.settled(square(a))
+  }
+
+  private fn settled(self, product: List[Int]) -> List[Int] {
+    if self.factor != 0 {
+      return trimmed(reduced(product, self.value, self.factor))
+    }
+    if self.inverse.len() == 0 {
+      return divide_ready(product, self.ready).remainder
+    }
+    divide_by_inverse(product, self.ready, self.inverse).remainder
+  }
+
+  // a + b and a - b, for two numbers in this form. Only Montgomery's keeps them below
+  // the modulus; the other way, below the modulus moved up.
+  fn plus(self, a: List[Int], b: List[Int]) -> List[Int] {
+    let sum = add(a, b)
+    compare(sum, self.top()) >= 0 ? subtract(sum, self.top()) : sum
+  }
+
+  fn minus(self, a: List[Int], b: List[Int]) -> List[Int] {
+    compare(a, b) >= 0 ? subtract(a, b) : subtract(add(a, self.top()), b)
+  }
+
+  private fn top(self) -> List[Int] {
+    self.factor == 0 ? self.ready : self.value
+  }
+
+  /*
+    base^exponent, all in this form. The exponent is read from its highest bit, a window
+    of a few bits at a time that ends in a 1, with the odd powers of the base worked out
+    before.
+  */
+  fn power(self, base: List[Int], exponent: List[Int]) -> List[Int] {
+    let bits = bit_length(exponent)
+    if bits == 0 {
+      return self.into([1])
+    }
+    let width = if bits < 24 {
+      1
+    } else if bits < 80 {
+      3
+    } else if bits < 240 {
+      4
+    } else if bits < 672 {
+      5
+    } else {
+      6
+    }
+
+    var odd = [base]
+    if width > 1 {
+      let twice = self.squared(base)
+      for i in 1..1 << (width - 1) {
+        odd.push(self.times(odd[i - 1], twice))
+      }
+    }
+
+    var out: List[Int] = []
+    var started = false
+    var at = bits - 1
+    while at >= 0 {
+      if (exponent[at / BITS] >> (at % BITS)) & 1 == 0 {
+        out = self.squared(out)
+        at -= 1
+      } else {
+        // The longest window from here that ends in a 1.
+        var low = at - width + 1 < 0 ? 0 : at - width + 1
+        while (exponent[low / BITS] >> (low % BITS)) & 1 == 0 {
+          low += 1
+        }
+        var window = 0
+        for k in 0..at - low + 1 {
+          let i = at - k
+          window = 2 * window + ((exponent[i / BITS] >> (i % BITS)) & 1)
+        }
+        if started {
+          for k in 0..at - low + 1 {
+            out = self.squared(out)
+          }
+          out = self.times(out, odd[window / 2])
+        } else {
+          out = odd[window / 2]
+          started = true
+        }
+        at = low - 1
+      }
+    }
+    out
+  }
+}
+
+// A modulus from 1 up, ready for products.
+fn of(m: List[Int]) -> Modulus {
+  if m[0] & 1 == 1 and m.len() <= MOST_ROWS {
+    let turn = divide(up([1], 2 * BITS * m.len()), m).remainder
+    return Modulus(m, factor_of(m[0]), turn, [], [])
+  }
+  let ready = up(m, BITS - bits_of(m[m.len() - 1]))
+  Modulus(m, 0, [], ready, ready.len() < NEWTON ? [] : inverse_of(ready))
+}
+
+// -1 / n modulo 2^52, for an odd n: each turn doubles the bits that are right.
+private fn factor_of(n: Int) -> Int {
+  var x = n
+  for i in 0..5 {
+    x = x *% (2 -% n *% x)
+  }
+  (0 -% x) & MASK
+}
+
+/*
+  t / 2^(52 * n) modulo m, below m, for a t below m * 2^(52 * n): each limb of t from the
+  lowest becomes 0 by adding the multiple of m that ends with its opposite. Four limbs at
+  a time, their sums kept as in `rows` (limbs/multiplying.bx).
+*/
+private fn reduced(t: List[Int], m: List[Int], factor: Int) -> List[Int] {
+  let n = m.len()
+  var x = List.filled(n + 6, 0)
+  var y: List[Float] = List.filled(n + 6, 0.0)
+  for j in 0..n {
+    x[j + 3] = m[j]
+    y[j + 3] = m[j].to_float()
+  }
+  var low = List.filled(2 * n + 4, 0)
+  var near: List[Float] = List.filled(2 * n + 4, 0.0)
+  for i in 0..t.len() {
+    low[i] = t[i]
+    near[i] = t[i].to_float()
+  }
+
+  let m0 = x[3]
+  let m1 = x[4]
+  let m2 = x[5]
+  let m3 = x[6]
+  let y0 = y[3]
+  let y1 = y[4]
+  let y2 = y[5]
+  let y3 = y[6]
+  var carry = 0
+  var i = 0
+  while i + 4 <= n {
+    // The first four columns, one after the other: each gives a limb of the multiple.
+    let l0 = low[i] +% carry
+    let q0 = (l0 *% factor) & MASK
+    let f0 = q0.to_float()
+    let s0 = l0 +% q0 *% m0
+    let c0 = (s0 >> BITS) + (above(s0, near[i] + f0 * y0) << 12)
+
+    let l1 = low[i + 1] +% q0 *% m1 +% c0
+    let q1 = (l1 *% factor) & MASK
+    let f1 = q1.to_float()
+    let s1 = l1 +% q1 *% m0
+    let c1 = (s1 >> BITS) + (above(s1, near[i + 1] + (f0 * y1 + f1 * y0)) << 12)
+
+    let l2 = low[i + 2] +% q0 *% m2 +% q1 *% m1 +% c1
+    let q2 = (l2 *% factor) & MASK
+    let f2 = q2.to_float()
+    let s2 = l2 +% q2 *% m0
+    let c2 = (s2 >> BITS) + (above(s2, near[i + 2] + (f0 * y2 + f1 * y1 + f2 * y0)) << 12)
+
+    let l3 = low[i + 3] +% q0 *% m3 +% q1 *% m2 +% q2 *% m1 +% c2
+    let q3 = (l3 *% factor) & MASK
+    let f3 = q3.to_float()
+    let s3 = l3 +% q3 *% m0
+    carry = (s3 >> BITS) + (above(s3, near[i + 3] + ((f0 * y3 + f1 * y2) + (f2 * y1 + f3 * y0))) << 12)
+
+    for j in 4..n + 3 {
+      low[i + j] = low[i + j] +% q0 *% x[j + 3] +% q1 *% x[j + 2] +% q2 *% x[j + 1] +% q3 *% x[j]
+    }
+    for j in 4..n + 3 {
+      near[i + j] = near[i + j] + ((f0 * y[j + 3] + f1 * y[j + 2]) + (f2 * y[j + 1] + f3 * y[j]))
+    }
+    i += 4
+  }
+  while i < n {
+    let l0 = low[i] +% carry
+    let q0 = (l0 *% factor) & MASK
+    let f0 = q0.to_float()
+    let s0 = l0 +% q0 *% m0
+    carry = (s0 >> BITS) + (above(s0, near[i] + f0 * y0) << 12)
+    for j in 1..n {
+      low[i + j] = low[i + j] +% q0 *% x[j + 3]
+      near[i + j] = near[i + j] + f0 * y[j + 3]
+    }
+    i += 1
+  }
+
+  // The upper half, settled: below 2 * m, so m comes off once or not at all.
+  var out = List.filled(n, 0)
+  for j in 0..n {
+    let l = low[n + j]
+    let s = (l & MASK) + carry
+    out[j] = s & MASK
+    carry = (s >> BITS) + (l >> BITS) + (above(l, near[n + j]) << 12)
+  }
+  var j = n - 1
+  while j >= 0 and carry == 0 and out[j] == m[j] {
+    j -= 1
+  }
+  if carry > 0 or j < 0 or out[j] > m[j] {
+    var borrow = 0
+    for k in 0..n {
+      let s = out[k] - m[k] + borrow
+      out[k] = s & MASK
+      borrow = s >> BITS
+    }
+  }
+  out
+}
+
+// ================================================================ one limb
+
+// a * b modulo m, for numbers below m: the quotient from Floats, and what it leaves exactly.
+@inline
+fn times_limb(a: Int, b: Int, m: Int, inverse: Float) -> Int {
+  let q = (a.to_float() * b.to_float() * inverse).to_int() ?? 0
+  var rest = a *% b -% q *% m
+  while rest < 0 {
+    rest += m
+  }
+  while rest >= m {
+    rest -= m
+  }
+  rest
+}
+
+// base^exponent modulo m, for a modulus of one limb and a base below it.
+fn power_limb(base: Int, exponent: List[Int], m: Int) -> Int {
+  let inverse = 1.0 / m.to_float()
+  var out = 1 % m
+  var i = exponent.len() - 1
+  while i >= 0 {
+    for k in 0..BITS {
+      out = times_limb(out, out, m, inverse)
+      if (exponent[i] >> (BITS - 1 - k)) & 1 == 1 {
+        out = times_limb(out, base, m, inverse)
+      }
+    }
+    i -= 1
+  }
+  out
+}

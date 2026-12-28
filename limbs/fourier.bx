@@ -1,0 +1,493 @@
+/*
+  limbs/fourier.bx: multiply big numbers with a Fourier transform on Floats, whose
+  time grows with n * log n where the school's way grows with n * n. And exactly: the
+  rounding is proven too small to change a digit.
+
+  How. Each number is cut into digits of `width` bits, from -2^(width - 1) to
+  2^(width - 1). The digits are the coefficients of a polynomial, and multiplying the
+  numbers is multiplying the polynomials, then carrying. A polynomial of 2N coefficients
+  cut in two halves, c[j] + i * c[j + N], is taken modulo x^N - i, which splits in two:
+  modulo x^(N/2) - s and x^(N/2) + s, where s * s = i. Splitting again and again leaves N
+  single numbers, multiplied one by one, and the way back joins them. Two levels are done
+  at once, with 3 complex products for 4 numbers. N is a power of two, or three times
+  one: then the first step splits x^N - i in three.
+
+  Why it's exact. With u = 2^-53, a complex product is wrong by at most 2.24u of its
+  size, a sum by u, a point on the circle by 5u (19.5u for the product of three). So two
+  levels are wrong by at most 23.7u of the length of the whole vector (Brent, Percival
+  and Zimmermann, "Error bounds on complex floating-point multiplication", 2007), the
+  step in three by less, and the three transforms of n levels by 36u * n. The vectors of
+  digits have lengths whose product is at most 4^(width - 1) * N. `width_for` takes the
+  widest digits for which 4^(width - 1) * N * (36 * n + 3) * u stays under 0.4: less than
+  a half, so the nearest whole number is the exact one.
+*/
+
+import limbs.limb.{BITS, MASK}
+import made.roots.{ROOTS}
+import math
+
+// The most limbs that a product can have here. More would need digits under 13 bits.
+let MOST_FOURIER = 131_072
+
+// a * b, for two numbers whose limbs are at most MOST_FOURIER together.
+fn fourier_multiply(a: List[Int], b: List[Int]) -> List[Int] {
+  let size = size_for(a.len(), b.len())
+  let width = width_for(size)
+  let turns = turns_for(size, ROOTS)
+  let x = forward(a, size, width, turns)
+  backward(x, forward(b, size, width, turns), size, width, turns, a.len() + b.len())
+}
+
+// a * a.
+fn fourier_square(a: List[Int]) -> List[Int] {
+  let size = size_for(a.len(), a.len())
+  let width = width_for(size)
+  let turns = turns_for(size, ROOTS)
+  let x = forward(a, size, width, turns)
+  backward(x, x, size, width, turns, 2 * a.len())
+}
+
+// ================================================================ the sizes
+
+// How many digits of `width` bits hold so many limbs.
+private fn digits_for(limbs: Int, width: Int) -> Int {
+  (limbs * BITS + width - 1) / width
+}
+
+// N: the smallest of 16, 24, 32, 48, 64, 96... whose 2N digits hold the product.
+private fn size_for(n: Int, m: Int) -> Int {
+  var size = 16
+  while true {
+    if digits_for(n, width_for(size)) + digits_for(m, width_for(size)) <= 2 * size {
+      return size
+    }
+    size = size % 3 == 0 ? size / 3 * 4 : size / 2 * 3
+  }
+}
+
+// The widest digits whose product is exact with a transform of this size (see above).
+private fn width_for(size: Int) -> Int {
+  var levels = 0
+  while 1 << levels < size {
+    levels += 1
+  }
+  if size % 3 == 0 {
+    levels += 1
+  }
+
+  // 0.4 * 2^53, and each bit less divides the error by 4.
+  let most = 3602879701896397 / (size * (36 * levels + 3))
+  var width = 13
+  while width < 20 and 1 << (2 * width) <= most {
+    width += 1
+  }
+  width
+}
+
+// How many blocks the first pass of two levels has: 1 or 2, or 3 or 6.
+private fn first_blocks(size: Int) -> Int {
+  var blocks = size
+  while blocks % 4 == 0 {
+    blocks = blocks / 4
+  }
+  blocks
+}
+
+// ================================================================ the points on the circle
+
+/*
+  The points for each pass, the cosines first, then the sines. Modulo x^N - r, where r is
+  at the angle `root`, block b of the `blocks` of a pass has the angle
+  root / 4 / blocks + pi * (the bits of b from the lowest: 1/4, 1/8...). The bits below
+  1024 come from a table, exact to the last digit, and the rest is a small angle.
+*/
+private fn turns_for(size: Int, table: List[Float]) -> List[Float] {
+  let known = table.len() / 2
+  let parts = size % 3 == 0 ? 3 : 1
+  var total = 0
+  var blocks = first_blocks(size)
+  while blocks < size {
+    total += blocks
+    blocks = blocks * 4
+  }
+
+  var out: List[Float] = List.filled(2 * total, 0.0)
+  var at = 0
+  blocks = first_blocks(size) / parts
+  while blocks * parts < size {
+    for part in 0..parts {
+      let root = root_angle(part, parts) / 4.0 / blocks.to_float()
+      var from = 0
+      while from < blocks {
+        var angle = root
+        var bits = from / known
+        var step = 0.7853981633974483 / known.to_float()
+        while bits > 0 {
+          if bits & 1 == 1 {
+            angle += step
+          }
+          bits = bits >> 1
+          step = step * 0.5
+        }
+
+        let c = math.cos(angle)
+        let s = math.sin(angle)
+        let count = blocks - from < known ? blocks - from : known
+        for k in 0..count {
+          let tc = table[2 * k]
+          let ts = table[2 * k + 1]
+          out[at + from + k] = c * tc - s * ts
+          out[total + at + from + k] = c * ts + s * tc
+        }
+        from += known
+      }
+      at += blocks
+    }
+    blocks = blocks * 4
+  }
+  out
+}
+
+// i is at a quarter of a turn. Its three cube roots: pi / 6, 5 pi / 6 and -pi / 2.
+private fn root_angle(part: Int, parts: Int) -> Float {
+  if parts == 1 {
+    return 1.5707963267948966
+  }
+  match part {
+    0 -> 0.5235987755982989
+    1 -> 2.6179938779914944
+    _ -> -1.5707963267948966
+  }
+}
+
+// ================================================================ there
+
+// The digits of a number, transformed: a real part, then its other one, for each point.
+private fn forward(a: List[Int], size: Int, width: Int, turns: List[Float]) -> List[Float] {
+  let n = a.len()
+  let count = digits_for(n, width)
+  var digits: List[Float] = List.filled(2 * size, 0.0)
+  let below = (1 << width) - 1
+  let half_way = 1 << (width - 1)
+  var carry = 0
+  for k in 0..count {
+    let bit = k * width
+    let i = bit / 52
+    let shift = bit - i * 52
+    var bits = a[i] >> shift
+    if shift + width > 52 and i + 1 < n {
+      bits = bits | (a[i + 1] << (52 - shift))
+    }
+    let d = (bits & below) + carry
+
+    // The highest digit keeps what the others carried.
+    carry = k + 1 < count ? (d + half_way) >> width : 0
+    digits[k] = (d - (carry << width)).to_float()
+  }
+
+  var x: List[Float] = List.filled(2 * size, 0.0)
+  if size % 3 == 0 {
+    // In three: x^N - i is x^(N/3) minus each of the cube roots of i.
+    let third = size / 3
+    for j in 0..third {
+      let ar = digits[j]
+      let ai = digits[size + j]
+      let e = digits[size + third + j] - digits[2 * third + j]
+      let f = digits[third + j] + digits[size + 2 * third + j]
+      let vr = (digits[third + j] - digits[size + 2 * third + j]) * 0.8660254037844386
+      let vi = (digits[size + third + j] + digits[2 * third + j]) * 0.8660254037844386
+      let ur = ar - 0.5 * e
+      let ui = ai + 0.5 * f
+      x[2 * j] = ur + vr
+      x[2 * j + 1] = ui + vi
+      x[2 * third + 2 * j] = ur - vr
+      x[2 * third + 2 * j + 1] = ui - vi
+      x[4 * third + 2 * j] = ar + e
+      x[4 * third + 2 * j + 1] = ai - f
+    }
+  } else {
+    for j in 0..size {
+      x[2 * j] = digits[j]
+      x[2 * j + 1] = digits[size + j]
+    }
+  }
+
+  // One level by itself, when they are odd.
+  let parts = size % 3 == 0 ? 3 : 1
+  var blocks = first_blocks(size)
+  if blocks > parts {
+    let half = size / blocks
+    for part in 0..parts {
+      let c = math.cos(root_angle(part, parts) / 2.0)
+      let s = math.sin(root_angle(part, parts) / 2.0)
+      let p0 = 4 * half * part
+      let p1 = p0 + 2 * half
+      for j in 0..half {
+        let ar = x[p0 + 2 * j]
+        let ai = x[p0 + 2 * j + 1]
+        let r = x[p1 + 2 * j] * c - x[p1 + 2 * j + 1] * s
+        let i = x[p1 + 2 * j] * s + x[p1 + 2 * j + 1] * c
+        x[p0 + 2 * j] = ar + r
+        x[p0 + 2 * j + 1] = ai + i
+        x[p1 + 2 * j] = ar - r
+        x[p1 + 2 * j + 1] = ai - i
+      }
+    }
+  }
+
+  // Two levels at a time.
+  let sines = turns.len() / 2
+  var at = 0
+  var q = size / blocks / 4
+  while q >= 1 {
+    if q > 4 {
+      // Few long blocks: along each one.
+      for b in 0..blocks {
+        let tr = turns[at + b]
+        let ti = turns[sines + at + b]
+        let sr = tr * tr - ti * ti
+        let si = 2.0 * tr * ti
+        let vr = tr * sr - ti * si
+        let vi = tr * si + ti * sr
+        let p0 = 8 * q * b
+        let p1 = p0 + 2 * q
+        let p2 = p1 + 2 * q
+        let p3 = p2 + 2 * q
+        for j in 0..q {
+          let r1 = x[p1 + 2 * j] * tr - x[p1 + 2 * j + 1] * ti
+          let i1 = x[p1 + 2 * j] * ti + x[p1 + 2 * j + 1] * tr
+          let r2 = x[p2 + 2 * j] * sr - x[p2 + 2 * j + 1] * si
+          let i2 = x[p2 + 2 * j] * si + x[p2 + 2 * j + 1] * sr
+          let r3 = x[p3 + 2 * j] * vr - x[p3 + 2 * j + 1] * vi
+          let i3 = x[p3 + 2 * j] * vi + x[p3 + 2 * j + 1] * vr
+          let ar = x[p0 + 2 * j] + r2
+          let ai = x[p0 + 2 * j + 1] + i2
+          let br = x[p0 + 2 * j] - r2
+          let bi = x[p0 + 2 * j + 1] - i2
+          let cr = r1 + r3
+          let ci = i1 + i3
+          let dr = r1 - r3
+          let di = i1 - i3
+          x[p0 + 2 * j] = ar + cr
+          x[p0 + 2 * j + 1] = ai + ci
+          x[p1 + 2 * j] = ar - cr
+          x[p1 + 2 * j + 1] = ai - ci
+          x[p2 + 2 * j] = br - di
+          x[p2 + 2 * j + 1] = bi + dr
+          x[p3 + 2 * j] = br + di
+          x[p3 + 2 * j + 1] = bi - dr
+        }
+      }
+    } else {
+      // Many short ones: the same place of every block, then the next.
+      for j in 0..q {
+        let e0 = 2 * j
+        let e1 = e0 + 2 * q
+        let e2 = e1 + 2 * q
+        let e3 = e2 + 2 * q
+        for b in 0..blocks {
+          let tr = turns[at + b]
+          let ti = turns[sines + at + b]
+          let sr = tr * tr - ti * ti
+          let si = 2.0 * tr * ti
+          let vr = tr * sr - ti * si
+          let vi = tr * si + ti * sr
+          let r1 = x[8 * q * b + e1] * tr - x[8 * q * b + e1 + 1] * ti
+          let i1 = x[8 * q * b + e1] * ti + x[8 * q * b + e1 + 1] * tr
+          let r2 = x[8 * q * b + e2] * sr - x[8 * q * b + e2 + 1] * si
+          let i2 = x[8 * q * b + e2] * si + x[8 * q * b + e2 + 1] * sr
+          let r3 = x[8 * q * b + e3] * vr - x[8 * q * b + e3 + 1] * vi
+          let i3 = x[8 * q * b + e3] * vi + x[8 * q * b + e3 + 1] * vr
+          let ar = x[8 * q * b + e0] + r2
+          let ai = x[8 * q * b + e0 + 1] + i2
+          let br = x[8 * q * b + e0] - r2
+          let bi = x[8 * q * b + e0 + 1] - i2
+          let cr = r1 + r3
+          let ci = i1 + i3
+          let dr = r1 - r3
+          let di = i1 - i3
+          x[8 * q * b + e0] = ar + cr
+          x[8 * q * b + e0 + 1] = ai + ci
+          x[8 * q * b + e1] = ar - cr
+          x[8 * q * b + e1 + 1] = ai - ci
+          x[8 * q * b + e2] = br - di
+          x[8 * q * b + e2 + 1] = bi + dr
+          x[8 * q * b + e3] = br + di
+          x[8 * q * b + e3 + 1] = bi - dr
+        }
+      }
+    }
+    at += blocks
+    blocks = blocks * 4
+    q = q / 4
+  }
+  x
+}
+
+// ================================================================ and back
+
+// Multiplies two transformed numbers, goes back, and carries: the limbs of the product.
+private fn backward(a: List[Float], b: List[Float], size: Int, width: Int, turns: List[Float], limbs: Int) -> List[Int] {
+  var x: List[Float] = List.filled(2 * size, 0.0)
+  let scale = 1.0 / size.to_float()
+  for j in 0..size {
+    x[2 * j] = (a[2 * j] * b[2 * j] - a[2 * j + 1] * b[2 * j + 1]) * scale
+    x[2 * j + 1] = (a[2 * j] * b[2 * j + 1] + a[2 * j + 1] * b[2 * j]) * scale
+  }
+
+  let first = first_blocks(size)
+  let sines = turns.len() / 2
+  var at = sines
+  var blocks = size / 4
+  var q = 1
+  while blocks >= first {
+    at -= blocks
+    if q > 4 {
+      // Few long blocks: along each one.
+      for b2 in 0..blocks {
+        let tr = turns[at + b2]
+        let ti = turns[sines + at + b2]
+        let sr = tr * tr - ti * ti
+        let si = 2.0 * tr * ti
+        let vr = tr * sr - ti * si
+        let vi = tr * si + ti * sr
+        let p0 = 8 * q * b2
+        let p1 = p0 + 2 * q
+        let p2 = p1 + 2 * q
+        let p3 = p2 + 2 * q
+        for j in 0..q {
+          let ar = x[p0 + 2 * j] + x[p1 + 2 * j]
+          let ai = x[p0 + 2 * j + 1] + x[p1 + 2 * j + 1]
+          let cr = x[p0 + 2 * j] - x[p1 + 2 * j]
+          let ci = x[p0 + 2 * j + 1] - x[p1 + 2 * j + 1]
+          let br = x[p2 + 2 * j] + x[p3 + 2 * j]
+          let bi = x[p2 + 2 * j + 1] + x[p3 + 2 * j + 1]
+          let di = x[p3 + 2 * j] - x[p2 + 2 * j]
+          let dr = x[p2 + 2 * j + 1] - x[p3 + 2 * j + 1]
+          let r1 = cr + dr
+          let i1 = ci + di
+          let r2 = ar - br
+          let i2 = ai - bi
+          let r3 = cr - dr
+          let i3 = ci - di
+          x[p0 + 2 * j] = ar + br
+          x[p0 + 2 * j + 1] = ai + bi
+          x[p1 + 2 * j] = r1 * tr + i1 * ti
+          x[p1 + 2 * j + 1] = i1 * tr - r1 * ti
+          x[p2 + 2 * j] = r2 * sr + i2 * si
+          x[p2 + 2 * j + 1] = i2 * sr - r2 * si
+          x[p3 + 2 * j] = r3 * vr + i3 * vi
+          x[p3 + 2 * j + 1] = i3 * vr - r3 * vi
+        }
+      }
+    } else {
+      // Many short ones: the same place of every block, then the next.
+      for j in 0..q {
+        let e0 = 2 * j
+        let e1 = e0 + 2 * q
+        let e2 = e1 + 2 * q
+        let e3 = e2 + 2 * q
+        for b2 in 0..blocks {
+          let tr = turns[at + b2]
+          let ti = turns[sines + at + b2]
+          let sr = tr * tr - ti * ti
+          let si = 2.0 * tr * ti
+          let vr = tr * sr - ti * si
+          let vi = tr * si + ti * sr
+          let ar = x[8 * q * b2 + e0] + x[8 * q * b2 + e1]
+          let ai = x[8 * q * b2 + e0 + 1] + x[8 * q * b2 + e1 + 1]
+          let cr = x[8 * q * b2 + e0] - x[8 * q * b2 + e1]
+          let ci = x[8 * q * b2 + e0 + 1] - x[8 * q * b2 + e1 + 1]
+          let br = x[8 * q * b2 + e2] + x[8 * q * b2 + e3]
+          let bi = x[8 * q * b2 + e2 + 1] + x[8 * q * b2 + e3 + 1]
+          let di = x[8 * q * b2 + e3] - x[8 * q * b2 + e2]
+          let dr = x[8 * q * b2 + e2 + 1] - x[8 * q * b2 + e3 + 1]
+          let r1 = cr + dr
+          let i1 = ci + di
+          let r2 = ar - br
+          let i2 = ai - bi
+          let r3 = cr - dr
+          let i3 = ci - di
+          x[8 * q * b2 + e0] = ar + br
+          x[8 * q * b2 + e0 + 1] = ai + bi
+          x[8 * q * b2 + e1] = r1 * tr + i1 * ti
+          x[8 * q * b2 + e1 + 1] = i1 * tr - r1 * ti
+          x[8 * q * b2 + e2] = r2 * sr + i2 * si
+          x[8 * q * b2 + e2 + 1] = i2 * sr - r2 * si
+          x[8 * q * b2 + e3] = r3 * vr + i3 * vi
+          x[8 * q * b2 + e3 + 1] = i3 * vr - r3 * vi
+        }
+      }
+    }
+    blocks = blocks / 4
+    q = q * 4
+  }
+
+  let parts = size % 3 == 0 ? 3 : 1
+  if first > parts {
+    for part in 0..parts {
+      let c = math.cos(root_angle(part, parts) / 2.0)
+      let s = math.sin(root_angle(part, parts) / 2.0)
+      let p0 = 4 * q * part
+      let p1 = p0 + 2 * q
+      for j in 0..q {
+        let r = x[p0 + 2 * j] - x[p1 + 2 * j]
+        let i = x[p0 + 2 * j + 1] - x[p1 + 2 * j + 1]
+        x[p0 + 2 * j] = x[p0 + 2 * j] + x[p1 + 2 * j]
+        x[p0 + 2 * j + 1] = x[p0 + 2 * j + 1] + x[p1 + 2 * j + 1]
+        x[p1 + 2 * j] = r * c + i * s
+        x[p1 + 2 * j + 1] = i * c - r * s
+      }
+    }
+  }
+
+  // Back to digits in order, whole numbers again.
+  var digits: List[Float] = List.filled(2 * size, 0.0)
+  if parts == 3 {
+    let third = size / 3
+    for j in 0..third {
+      let ur = x[2 * j] + x[2 * third + 2 * j]
+      let ui = x[2 * j + 1] + x[2 * third + 2 * j + 1]
+      let vr = (x[2 * j] - x[2 * third + 2 * j]) * 0.8660254037844386
+      let vi = (x[2 * j + 1] - x[2 * third + 2 * j + 1]) * 0.8660254037844386
+      let wr = x[4 * third + 2 * j]
+      let wi = x[4 * third + 2 * j + 1]
+      let e = wr - 0.5 * ur
+      let f = 0.5 * ui - wi
+      digits[j] = (ur + wr + 0.5).floor()
+      digits[size + j] = (ui + wi + 0.5).floor()
+      digits[third + j] = (f + vr + 0.5).floor()
+      digits[size + third + j] = (e + vi + 0.5).floor()
+      digits[2 * third + j] = (vi - e + 0.5).floor()
+      digits[size + 2 * third + j] = (f - vr + 0.5).floor()
+    }
+  } else {
+    for j in 0..size {
+      digits[j] = (x[2 * j] + 0.5).floor()
+      digits[size + j] = (x[2 * j + 1] + 0.5).floor()
+    }
+  }
+
+  // Carries, and packs the digits into limbs.
+  var out = List.filled(limbs, 0)
+  let below = (1 << width) - 1
+  var carry = 0
+  var limb = 0
+  var bits = 0
+  var i = 0
+  for k in 0..2 * size {
+    let d = (digits[k].to_int() ?? 0) + carry
+    carry = d >> width
+    limb = limb | ((d & below) << bits)
+    bits += width
+    if bits >= 52 {
+      if i < limbs {
+        out[i] = limb & MASK
+      }
+      i += 1
+      bits -= 52
+      limb = (d & below) >> (width - bits)
+    }
+  }
+  out
+}

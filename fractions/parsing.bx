@@ -1,0 +1,80 @@
+/*
+  fractions/parsing.bx: a Fraction from a text: "3/4", "0.75", "-1.5e-3" or "12".
+*/
+
+import fractions.fraction.{Fraction, over, reduced}
+import integers.big_int.{BigInt, ONE, TEN}
+import integers.text.{Reading, read, start_of}
+
+/*
+  The number that a text says, exactly. `how` limits its digits, those that an exponent
+  adds too, and says if underscores are welcome; the base is 10.
+*/
+fn read_fraction(text: String, how: Reading) -> Fraction! {
+  if text.len() > how.most_digits and text.len() > 2 * how.most_digits + 40 {
+    return Invalid("this number has {text.len()} characters, too many for the {how.most_digits} digits allowed")
+  }
+  let settings = Reading(most_digits: how.most_digits, underscores: how.underscores)
+  match text.find("/") {
+    some(at) -> {
+      let below = whole(text.slice(at + 1, text.len()), text, settings, false)
+      over(whole(text.slice(0, at), text, settings, true), below)
+    }
+    none -> decimal(text, settings)
+  }
+}
+
+// Digits, a point and more digits, then e and an exponent.
+private fn decimal(text: String, how: Reading) -> Fraction! {
+  let lower = text.lower()
+  let e = lower.find("e") ?? text.len()
+  var exponent = 0
+  if e < text.len() {
+    // More digits than an exponent can have are too many, or aren't digits.
+    let digits = lower.slice(e + 1, lower.len())
+    if digits.len() > 18 or digits.len() == 0 {
+      return not_a_number(text)
+    }
+    exponent = whole(digits, text, Reading(), true).to_int() ?? 0
+  }
+
+  let mantissa = text.slice(0, e)
+  let point = mantissa.find(".") ?? e
+  let after = point < e ? mantissa.slice(point + 1, e) : ""
+  let places = after.len() - after.replace("_", "").len()
+  let shift = exponent - (after.len() - places)
+  let size = shift < 0 ? -shift : shift
+  if size > how.most_digits {
+    return Invalid("this number has {size} zeros or decimals, more than the {how.most_digits} allowed")
+  }
+
+  // The point can be first or last (".5", "5."), but not alone.
+  let before = mantissa.slice(0, point)
+  let bare = before.starts_with("-") or before.starts_with("+") ? before.slice(1, before.len()) : before
+  if (point < e and bare.len() + after.len() == 0) or after.starts_with("_") or bare.ends_with("_") {
+    return not_a_number(text)
+  }
+  let digits = whole(before + after, text, how, true)
+  if shift >= 0 {
+    return Fraction(digits.multiply(TEN.power(shift)), ONE)
+  }
+  reduced(digits, TEN.power(-shift))
+}
+
+// A piece of the text as a whole number, where a failure shows the whole text.
+private fn whole(part: String, text: String, how: Reading, signs: Bool) -> BigInt! {
+  if not signs and (part.starts_with("-") or part.starts_with("+")) {
+    return not_a_number(text).numerator
+  }
+  read(part, how) catch e {
+    if e.message.contains("digits, more than") {
+      return e
+    }
+    return not_a_number(text).numerator
+  }
+}
+
+private fn not_a_number(text: String) -> Fraction! {
+  let start = text.len() <= 40 ? text : "{start_of(text, 40)}..."
+  Invalid("\"{start}\" isn't a fraction, like 3/4, nor a decimal number")
+}

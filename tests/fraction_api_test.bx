@@ -1,0 +1,151 @@
+/*
+  tests/fraction_api_test.bx: each function of a Fraction on a small one, and what each
+  failure says.
+*/
+
+import bignum.{Fraction}
+import tests.tools.vectors.{is_invalid}
+
+private fn said(result: Fraction!) -> String {
+  match result {
+    ok(f) -> f.text()
+    err(e) -> is_invalid(e) ? e.message : "another kind: {e.message}"
+  }
+}
+
+fn test_making_one() -> ! {
+  let f = bignum.fraction(6, -8)?
+  assert_eq(f.numerator, bignum.of(-3))
+  assert_eq(f.denominator, bignum.of(4))
+  assert_eq(bignum.fraction(0, -5)?.text(), "0")
+  assert_eq(bignum.fraction(bignum.of(10).power(30)?, 10)?.text(), "1" + "0".repeat(29))
+  assert_eq(said(bignum.fraction(1, 0)), "a fraction can't have 0 below its line")
+  assert_eq(5.fraction().text(), "5")
+  assert_eq(bignum.of(5).fraction().text(), "5")
+
+  let price: Decimal = 19.90
+  let shares: Decimal = -1200
+  let none_left: Decimal = 0
+  assert_eq(price.fraction().text(), "199/10")
+  assert_eq(shares.fraction().text(), "-1200")
+  assert_eq(none_left.fraction().text(), "0")
+}
+
+fn test_parse() -> ! {
+  for pair in [
+    "3/4 3/4", "-6/8 -3/4", "+6/8 3/4", "0.75 3/4", "-1.5e-3 -3/2000", "12 12", "2.5E+2 250", ".5 1/2", "-.5 -1/2",
+    "5. 5", "1e3 1000", "0e5 0", "-0 0", "0.000 0",
+  ] {
+    let halves = pair.split(" ")
+    assert_eq(bignum.parse_fraction(halves[0])?.text(), halves[1])
+  }
+  for wrong in ["", ".", "-", "-.", "/", "1/", "/2", "1/-2", "1/+2", "1/2/3", "1.5/2", "e5", "1e", "1e+", "1e5.5", "1.2.3", "1.-2", "0x10", " 1", "1,5", "NaN", "inf", "é", "1_000", "1e1_0"] {
+    assert_eq(said(bignum.parse_fraction(wrong)), "\"{wrong}\" isn't a fraction, like 3/4, nor a decimal number")
+  }
+  assert_eq(said(bignum.parse_fraction("1/0")), "a fraction can't have 0 below its line")
+  assert_eq(said(bignum.parse_fraction("x".repeat(90))), "\"{"x".repeat(40)}...\" isn't a fraction, like 3/4, nor a decimal number")
+
+  let long = "isn't a fraction, like 3/4, nor a decimal number"
+  assert(said(bignum.parse_fraction("1e1234567890123456789")).contains(long))
+  assert_eq(said(bignum.parse_fraction("1e999999999999999999")), "this number has 999999999999999999 zeros or decimals, more than the 100000 allowed")
+  assert_eq(said(bignum.parse_fraction("1e-100001")), "this number has 100001 zeros or decimals, more than the 100000 allowed")
+}
+
+fn test_parse_with_settings() -> ! {
+  let how = bignum.Reading(most_digits: 10, underscores: true)
+  assert_eq(bignum.parse_fraction_with("1_000.2_5", how)?.text(), "4001/4")
+  assert_eq(bignum.parse_fraction_with("1_0/2_0", how)?.text(), "1/2")
+  for wrong in ["1_.5", "1._5", "1.5_", "_1.5", "1__0", "_/2"] {
+    assert(said(bignum.parse_fraction_with(wrong, how)).contains("isn't a fraction"), wrong)
+  }
+  assert_eq(said(bignum.parse_fraction_with("1/12345678901", how)), "this number has 11 digits, more than the 10 allowed")
+  assert_eq(said(bignum.parse_fraction_with("12345678901.5", how)), "this number has 12 digits, more than the 10 allowed")
+  assert_eq(said(bignum.parse_fraction_with("1e11", how)), "this number has 11 zeros or decimals, more than the 10 allowed")
+  assert_eq(said(bignum.parse_fraction_with("1".repeat(100), how)), "this number has 100 characters, too many for the 10 digits allowed")
+}
+
+fn test_signs_and_comparing() -> ! {
+  let f = bignum.fraction(-7, 2)?
+  assert_eq(f.sign(), -1)
+  assert(f.is_negative() and not f.is_positive() and not f.is_zero() and not f.is_whole())
+  assert_eq(f.abs().text(), "7/2")
+  assert_eq(f.negate().text(), "7/2")
+  assert_eq(f.reciprocal()?.text(), "-2/7")
+  assert_eq(said(bignum.fraction(0, 1)?.reciprocal()), "0 has no reciprocal: nothing times 0 is 1")
+
+  let exact: Decimal = -3.5
+  assert(f.equals(exact) and f.less_than(-3) and f.greater_than(-4) and f.at_least(exact) and f.at_most(exact))
+  assert(not f.equals(-3) and not f.less_than(exact) and not f.greater_than(exact) and not f.at_least(-3) and not f.at_most(-4))
+  assert_eq(f.min(-3).text(), "-7/2")
+  assert_eq(f.min(-4).text(), "-4")
+  assert_eq(f.max(-3).text(), "-3")
+  assert_eq(f.max(-4).text(), "-7/2")
+}
+
+fn test_calculating() -> ! {
+  let f = bignum.fraction(3, 4)?
+  assert_eq(f.add(1).text(), "7/4")
+  assert_eq(f.add(bignum.fraction(1, 4)?).text(), "1")
+  assert_eq(f.subtract(1).text(), "-1/4")
+  assert_eq(f.multiply(bignum.of(8)).text(), "6")
+  assert_eq(f.divide(-3)?.text(), "-1/4")
+  assert_eq(bignum.fraction(7, 2)?.remainder(1)?.text(), "1/2")
+  assert_eq(said(f.divide(0)), "a number can't be divided by zero")
+  assert_eq(said(f.remainder(0)), "a number can't be divided by zero")
+
+  assert_eq(f.power(-2)?.text(), "16/9")
+  assert_eq(bignum.fraction(-3, 4)?.power(-3)?.text(), "-64/27")
+  assert_eq(said(bignum.fraction(0, 4)?.power(-1)), "0 has no reciprocal: nothing times 0 is 1")
+  let long = "the answer would have more than 64000000 bits, the most allowed"
+  assert_eq(said(f.power(9223372036854775807)), long)
+  assert_eq(said(f.power(-9223372036854775807 - 1)), long)
+}
+
+fn test_whole_numbers() -> ! {
+  let f = bignum.fraction(-7, 2)?
+  assert_eq([f.floor().text(), f.ceil().text(), f.trunc().text()], ["-4", "-3", "-3"])
+  assert_eq(f.after_point().text(), "-1/2")
+  assert_eq(f.round("half-even").text(), "-4")
+}
+
+fn test_decimals() -> ! {
+  let third = bignum.fraction(-2, 3)?
+  assert_eq(third.decimal_text(5, "half-up")?, "-0.66667")
+  assert_eq(third.decimal_text(0, "half-up")?, "-1")
+  assert_eq(third.decimal_text(0, "down")?, "0")
+  assert_eq(bignum.fraction(-1, 1000)?.decimal_text(2, "half-up")?, "0.00")
+  let exact: Decimal = -0.66667
+  assert_eq(third.to_decimal(5, "half-up")?, exact)
+
+  match third.decimal_text(-1, "down") {
+    ok(_) -> panic("-1 places")
+    err(e) -> assert_eq(e.message, "a number can't have -1 decimal places: from 0 to 1000000")
+  }
+  match third.to_decimal(50, "down") {
+    ok(_) -> panic("50 digits in a Decimal")
+    err(e) -> assert_eq(e.message, "a Decimal has at most 38 digits, and this number needs more with 50 places")
+  }
+
+  assert_eq(bignum.fraction(3, 8)?.decimal_places(), 3)
+  assert_eq(bignum.fraction(1, 5)?.decimal_places(), 1)
+  assert_eq(bignum.fraction(7, 1)?.decimal_places(), 0)
+  assert_eq(bignum.fraction(1, bignum.of(5).power(47)?)?.decimal_places(), 47)
+  assert_eq(third.decimal_places(), none)
+}
+
+fn test_floats() -> ! {
+  assert_eq(bignum.fraction_from_float(0.1)?.text(), "3602879701896397/36028797018963968")
+  assert_eq(bignum.fraction_from_float(-3e20)?.text(), "-300000000000000000000")
+  assert_eq(bignum.fraction_from_float(0.0)?.text(), "0")
+  assert_eq(said(bignum.fraction_from_float(0.0 / 0.0)), "NaN isn't a number that a fraction can say")
+  assert_eq(said(bignum.fraction_from_float(-1.0 / 0.0)), "-inf isn't a number that a fraction can say")
+  assert_eq(bignum.fraction(0, 1)?.to_float(), 0.0)
+}
+
+fn test_simplest() -> ! {
+  let pi = bignum.parse_fraction("3.14159265358979")?
+  assert_eq(pi.simplest(10)?.text(), "22/7")
+  assert_eq(pi.simplest(1000)?.text(), "355/113")
+  assert_eq(pi.negate().simplest(10)?.text(), "-22/7")
+  assert_eq(said(pi.simplest(0)), "a denominator is 1 or more, not 0")
+}

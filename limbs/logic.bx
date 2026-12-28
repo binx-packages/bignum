@@ -1,0 +1,60 @@
+/*
+  limbs/logic.bx: and, or, xor on the bits of two signed numbers. A negative number reads
+  as in an Int: its bits are those of its size less one, turned over, with ones for ever
+  above them.
+*/
+
+import limbs.adding.{trimmed}
+import limbs.limb.{BITS, MASK}
+
+// Which bits of the answer are 1: where both have one, only a, only b. Where neither has
+// one, the answer has none.
+type Table {
+  both: Bool
+  only_a: Bool
+  only_b: Bool
+
+  // The answer for one bit, or for the sign.
+  fn of(self, a: Bool, b: Bool) -> Bool {
+    (self.both and a and b) or (self.only_a and a and not b) or (self.only_b and b and not a)
+  }
+}
+
+let AND = Table(true, false, false)
+let OR = Table(true, true, true)
+let XOR = Table(false, true, true)
+let AND_NOT = Table(false, true, false)
+
+// The size of the answer; its sign is table.of(a_negative, b_negative).
+fn combined(a: List[Int], a_negative: Bool, b: List[Int], b_negative: Bool, table: Table) -> List[Int] {
+  let both = table.both ? MASK : 0
+  let only_a = table.only_a ? MASK : 0
+  let only_b = table.only_b ? MASK : 0
+  trimmed(combine(a, a_negative, b, b_negative, both, only_a, only_b, table.of(a_negative, b_negative)))
+}
+
+private fn combine(a: List[Int], a_negative: Bool, b: List[Int], b_negative: Bool, both: Int, only_a: Int, only_b: Int, negative: Bool) -> List[Int] {
+  let n = (a.len() > b.len() ? a.len() : b.len()) + 1
+  var out = List.filled(n, 0)
+
+  // -x is x turned over, plus 1: the ones to add travel up as carries.
+  let turn_a = a_negative ? MASK : 0
+  let turn_b = b_negative ? MASK : 0
+  let turn = negative ? MASK : 0
+  var carry_a = a_negative ? 1 : 0
+  var carry_b = b_negative ? 1 : 0
+  var carry = negative ? 1 : 0
+  for i in 0..n {
+    let x = ((i < a.len() ? a[i] : 0) ^ turn_a) + carry_a
+    let y = ((i < b.len() ? b[i] : 0) ^ turn_b) + carry_b
+    carry_a = x >> BITS
+    carry_b = y >> BITS
+    let u = x & MASK
+    let v = y & MASK
+    let bits = (u & v & both) | (u & ~v & only_a) | (v & ~u & only_b)
+    let z = (bits ^ turn) + carry
+    out[i] = z & MASK
+    carry = z >> BITS
+  }
+  out
+}

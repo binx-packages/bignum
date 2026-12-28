@@ -1,0 +1,90 @@
+/*
+  tests/tools/vectors.bx: reads the cases that tools/vectors.py wrote in tests/data/.
+*/
+
+import bignum
+import env
+import fs
+import math
+
+/*
+  One line: the operation, its numbers, "=" and the answers of Python.
+*/
+type Case {
+  line: Int
+  name: String
+  given: List[String]
+  answers: List[String]
+
+  // The number at a place, in base 16.
+  fn number(self, i: Int) -> bignum.BigInt! {
+    bignum.parse_base(self.given[i], 16)
+  }
+
+  // The one that's written in base 10: a count.
+  fn count(self, i: Int) -> Int {
+    self.given[i].to_int() ?? 0
+  }
+
+  // A fraction, "n/d" in base 16.
+  fn fraction(self, i: Int) -> bignum.Fraction! {
+    let parts = self.given[i].split("/")
+    bignum.fraction(bignum.parse_base(parts[0], 16)?, bignum.parse_base(parts[1], 16)?)
+  }
+
+  // Stops the test when an answer isn't Python's, and shows the case.
+  fn expect(self, i: Int, found: String) {
+    let python = self.answers[i]
+    assert(found == python, "line {self.line}: {self.name} of {self.given.join(" ")}, answer {i}: found {found}, and Python {python}")
+  }
+
+  fn expect_number(self, i: Int, found: bignum.BigInt) -> ! {
+    self.expect(i, hex(found)?)
+  }
+}
+
+fn hex(n: bignum.BigInt) -> String! {
+  n.text_base(16)
+}
+
+fn slashed(f: bignum.Fraction) -> String! {
+  "{hex(f.numerator)?}/{hex(f.denominator)?}"
+}
+
+// The 64 bits of a Float, in base 16 and without a sign.
+fn float_bits(x: Float) -> String! {
+  bignum.of(math.float_bits(x)).modulo(bignum.of(2).power(64)?)?.text_base(16)
+}
+
+// And back.
+fn float_from(bits: String) -> Float! {
+  let n = bignum.parse_base(bits, 16)?
+  let top = bignum.of(2).power(63)?
+  let signed = n.at_least(top) ? n.subtract(top.add(top)) : n
+  math.float_from_bits(signed.to_int() ?? 0)
+}
+
+/*
+  The cases of a file. BIGNUM_CASES names another folder to read them from, with more
+  cases or another seed.
+*/
+fn cases(file: String) -> List[Case]! {
+  let folder = env.get("BIGNUM_CASES") ?? "tests/data"
+  var out: List[Case] = []
+  var line = 0
+  for text in fs.lines("{folder}/{file}.txt.gz") {
+    line += 1
+    let halves = text.split(" = ")
+    let given = halves[0].split(" ")
+    out.push(Case(line, given[0], given.slice(1, given.len()), halves[1].split(" ")))
+  }
+  out
+}
+
+// Is it a failure of the kind Invalid?
+fn is_invalid(e: Error) -> Bool {
+  match e.kind {
+    Invalid -> true
+    _ -> false
+  }
+}

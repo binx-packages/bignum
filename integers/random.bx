@@ -1,0 +1,73 @@
+/*
+  integers/random.bx: random numbers, from the operating system's secure source
+  (crypto.random_bytes). In a seeded test they come from the seed, so it replays.
+*/
+
+import crypto
+import integers.big_int.{BigInt, Whole}
+import integers.converting.{from_bytes}
+import integers.limits.{MOST_BITS, too_long}
+
+// A number from 0 to 2^bits - 1, each as likely.
+fn random_bits(bits: Int) -> BigInt! {
+  if bits < 0 {
+    return Invalid("a number can't have {bits} bits")
+  }
+  if bits > MOST_BITS {
+    return too_long(MOST_BITS)
+  }
+
+  // The source gives a million bytes at a time, at most.
+  var all: List[Byte] = []
+  var left = (bits + 7) / 8
+  while left > 0 {
+    let some_bytes = left < 1_000_000 ? left : 1_000_000
+    all.append(crypto.random_bytes(some_bytes))
+    left -= some_bytes
+  }
+  let extra = all.len() * 8 - bits
+  if extra > 0 {
+    all[0] = all[0] >> extra
+  }
+  from_bytes(all.to_bytes(), "big")
+}
+
+// A number from 0 up, below another: random_below(6) rolls 0 to 5.
+fn random_below(most: Whole) -> BigInt! {
+  let end = most.big()
+  if not end.is_positive() {
+    return Invalid("there's no number from 0 up that's below {end.shown()}")
+  }
+
+  // One that's too big is thrown away, so that each stays as likely: under half of them.
+  let bits = end.subtract(1).bit_length()
+  while true {
+    let found = random_bits(bits)
+    if found.less_than(end) {
+      return found
+    }
+  }
+}
+
+// A number from `from` to `to`, both included, each as likely.
+fn random_between(from: Whole, to: Whole) -> BigInt! {
+  let low = from.big()
+  let count = to.big().subtract(low).add(1)
+  if not count.is_positive() {
+    return Invalid("there's no number from {low.shown()} to {to.big().shown()}")
+  }
+  random_below(count).add(low)
+}
+
+// A prime of exactly this many bits, 2 or more.
+fn random_prime(bits: Int) -> BigInt! {
+  if bits < 2 {
+    return Invalid("no prime has {bits} bits: the smallest, 2 and 3, have 2")
+  }
+  while true {
+    let found = random_bits(bits).with_bit(bits - 1, true).bit_or(bits > 2 ? 1 : 0)
+    if found.is_prime() {
+      return found
+    }
+  }
+}

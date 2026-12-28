@@ -1,0 +1,60 @@
+/*
+  tests/fractions_test.bx: fractions, against Python's fractions.Fraction.
+*/
+
+import bignum
+import tests.tools.vectors.{cases, float_bits, float_from, is_invalid, slashed}
+
+let ROUNDINGS: List[bignum.Rounding] = ["down", "up", "floor", "ceiling", "half-up", "half-down", "half-even"]
+
+fn test_fractions() -> ! {
+  for c in cases("fractions")? {
+    match c.name {
+      "fraction" -> {
+        let a = c.fraction(0)?
+        let b = c.fraction(1)?
+        c.expect(0, slashed(a.add(b))?)
+        c.expect(1, slashed(a.subtract(b))?)
+        c.expect(2, slashed(a.multiply(b))?)
+        match a.divide(b) {
+          ok(q) -> {
+            c.expect(3, slashed(q)?)
+            assert_eq(q.trunc().fraction().multiply(b).add(a.remainder(b)?), a)
+          }
+          err(e) -> {
+            c.expect(3, "none")
+            assert(is_invalid(e))
+          }
+        }
+        c.expect(4, "{a.compare(b)}")
+        c.expect_number(5, a.trunc())?
+        c.expect_number(6, a.floor())?
+        c.expect_number(7, a.ceil())?
+        assert_eq(a.after_point().add(a.trunc()), a)
+        assert_eq(bignum.parse_fraction(a.text())?, a)
+      }
+
+      "fraction_power" -> c.expect(0, slashed(c.fraction(0)?.power(c.count(1))?)?)
+
+      "decimal" -> {
+        let a = c.fraction(0)?
+        for i in 0..ROUNDINGS.len() {
+          c.expect(i, a.decimal_text(c.count(1), ROUNDINGS[i])?)
+        }
+      }
+
+      "simplest" -> c.expect(0, slashed(c.fraction(0)?.simplest(c.number(1)?)?)?)
+
+      "fraction_float" -> {
+        let x = c.fraction(0)?.to_float()
+        c.expect(0, float_bits(x)?)
+      }
+
+      "float_fraction" -> {
+        c.expect(0, slashed(bignum.fraction_from_float(float_from(c.given[0])?)?)?)
+      }
+
+      _ -> c.expect(0, slashed(bignum.parse_fraction(c.given[0])?)?)
+    }
+  }
+}

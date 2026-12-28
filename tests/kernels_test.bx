@@ -1,0 +1,56 @@
+/*
+  tests/kernels_test.bx: roads inside limbs/ that a number takes too seldom, or that a test
+  before it closes: long numbers, and numbers that fool half of the primality test.
+*/
+
+import bignum
+import fs
+import limbs.modulus
+import limbs.primes
+import tests.tools.vectors.{is_invalid}
+
+// A quotient shorter than a long divisor, a modulus long and even.
+fn test_long_divisions() -> ! {
+  let x = bignum.parse("7".repeat(20000))?
+  let y = bignum.parse("4".repeat(4000))?
+  let r = bignum.parse("2".repeat(19999))?
+  let whole = x.multiply(y).add(r)
+  assert_eq(whole.divided(x, "down")?.quotient, y)
+  assert_eq(whole.divided(x, "down")?.remainder, r)
+
+  let even = bignum.TEN.power(3000)?.add(6)
+  var slow = bignum.ONE
+  for i in 0..13 {
+    slow = slow.multiply(y).modulo(even)?
+  }
+  assert_eq(y.power_mod(13, even)?, slow)
+}
+
+/*
+  Each half of the test alone. 3825123056546413051 passes Miller-Rabin with the bases 2 to
+  23, and not the Lucas half. A prime passes both, and a square has no P for the second.
+*/
+fn test_halves_of_is_prime() -> ! {
+  let mersenne = modulus.of(bignum.TWO.power(89)?.subtract(1).limbs)
+  assert(primes.passes(mersenne, [2]) and primes.passes_lucas(mersenne))
+
+  let fools_two = modulus.of(bignum.of(3825123056546413051).limbs)
+  assert(primes.passes(fools_two, [2]) and primes.passes(fools_two, [23]))
+  assert(not primes.passes_lucas(fools_two))
+
+  let square = modulus.of(bignum.TWO.power(89)?.subtract(1).square().limbs)
+  assert(not primes.passes_lucas(square) and not primes.passes(square, [2]))
+}
+
+// A desert: the next prime is 1,590 further, after more than one window of candidates.
+fn test_a_long_gap() -> ! {
+  let n = bignum.parse("2517955898052669502943929776514754966745078156318338006810005616716984571676726779479873345611491252789510017612560098971")?
+  assert_eq(n.next_prime(), n.add(1590))
+}
+
+fn test_tools() {
+  match fs.read("tests/data/nothing-here") {
+    ok(_) -> panic("there's such a file")
+    err(e) -> assert(not is_invalid(e))
+  }
+}

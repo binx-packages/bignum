@@ -1,0 +1,223 @@
+/*
+  limbs/writing.bx: a number as digits, in any base from 2 to 256.
+
+  A base that's a power of two reads the bits. The others cut the number in two with a
+  division by a power of the base, then each half, until the pieces are short enough to
+  take the digits off one group at a time.
+*/
+
+import limbs.adding.{compare}
+import limbs.dividing.{NEWTON, divide_by_inverse, divide_ready, inverse_of}
+import limbs.limb.{BASE_F, BITS}
+import limbs.multiplying.{power, square}
+import limbs.shifting.{bit_length, bits_of, down, up}
+
+// The pieces are cut until they have at most about this many limbs. Measured.
+let SHORT = 30
+
+// A power of the base, ready to divide by.
+private type Power {
+  value: List[Int]
+  shift: Int
+  ready: List[Int]
+  inverse: List[Int]
+}
+
+// The most digits that fit in a group, below 2^51: 15 in base 10.
+fn group_digits(base: Int) -> Int {
+  var digits = 1
+  var value = base
+  while value <= 2251799813685248 / base {
+    value = value * base
+    digits += 1
+  }
+  digits
+}
+
+fn power_of(base: Int, count: Int) -> Int {
+  var value = 1
+  for i in 0..count {
+    value = value * base
+  }
+  value
+}
+
+// The digits as text, without a sign: small letters after 9.
+fn write(a: List[Int], base: Int) -> String {
+  signs(digits_of(a, base)).to_bytes().to_string() ?? ""
+}
+
+private fn signs(digits: List[Byte]) -> List[Byte] {
+  var out: List[Byte] = List.filled(digits.len(), 48)
+  for i in 0..digits.len() {
+    out[i] = digits[i] < 10 ? 48 + digits[i] : 87 + digits[i]
+  }
+  out
+}
+
+// The digits as numbers, from the highest, in a base from 2 to 256. Zero has one, 0.
+fn digits_of(a: List[Int], base: Int) -> List[Byte] {
+  if a.len() == 0 {
+    return [0]
+  }
+  if base & (base - 1) == 0 {
+    let width = bits_of(base) - 1
+    return unpacked(a, width, (bit_length(a) + width - 1) / width)
+  }
+  from_groups(groups_of(a, base), group_digits(base), base)
+}
+
+// The lowest `count` digits of a base that's 2^width, from the highest.
+fn unpacked(a: List[Int], width: Int, count: Int) -> List[Byte] {
+  let n = a.len()
+  var out: List[Byte] = List.filled(count, 0)
+  for k in 0..count {
+    let at = k * width
+    let i = at / BITS
+    let shift = at - i * BITS
+    var d = i < n ? a[i] >> shift : 0
+    if shift + width > BITS and i + 1 < n {
+      d = d | (a[i + 1] << (BITS - shift))
+    }
+    out[count - 1 - k] = d & ((1 << width) - 1)
+  }
+  out
+}
+
+// The digits of groups of `each` digits, the lowest group first.
+private fn from_groups(groups: List[Int], each: Int, base: Int) -> List[Byte] {
+  // The highest group has no zeros in front.
+  let last = groups.len() - 1
+  var count = 0
+  var top = groups[last]
+  while top > 0 {
+    top = top / base
+    count += 1
+  }
+  let total = last * each + count
+
+  var out: List[Byte] = List.filled(total, 0)
+  for g in 0..last + 1 {
+    var left = groups[g]
+    let end = total - g * each
+    let digits = g == last ? count : each
+    if base == 10 {
+      // The compiler knows how to divide fast by a number it can see.
+      for k in 1..digits + 1 {
+        out[end - k] = left % 10
+        left = left / 10
+      }
+    } else {
+      for k in 1..digits + 1 {
+        out[end - k] = left % base
+        left = left / base
+      }
+    }
+  }
+  out
+}
+
+// The number in groups of digits, the lowest first, and none of zeros at the top.
+private fn groups_of(a: List[Int], base: Int) -> List[Int] {
+  let group = power_of(base, group_digits(base))
+  let count = bit_length(a) / (bits_of(group) - 1) + 1
+  var groups: List[Int] = []
+  if a.len() <= SHORT {
+    groups = take_groups(a, group, count)
+  } else {
+    // In two, and in two again, until a piece is short: each has as many groups.
+    var each = count
+    var levels = 0
+    while each * bits_of(group) > SHORT * BITS {
+      each = (each + 1) / 2
+      levels += 1
+    }
+    let powers = powers_for(group, each, levels)
+    var pieces = [a]
+    var i = levels - 1
+    while i >= 0 {
+      pieces = cut(pieces, powers[i])
+      i -= 1
+    }
+    for piece in pieces {
+      for g in take_groups(piece, group, each) {
+        groups.push(g)
+      }
+    }
+  }
+  while groups[groups.len() - 1] == 0 {
+    let _ = groups.pop()
+  }
+  groups
+}
+
+// group^each, its square, the square of that...: as many as there are levels.
+private fn powers_for(group: Int, each: Int, levels: Int) -> List[Power] {
+  var value = power([group], each)
+  var out: List[Power] = []
+  for i in 0..levels {
+    if i > 0 {
+      value = square(value)
+    }
+    let shift = BITS - bits_of(value[value.len() - 1])
+    let ready = up(value, shift)
+    out.push(Power(value, shift, ready, ready.len() < NEWTON ? [] : inverse_of(ready)))
+  }
+  out
+}
+
+// Each piece in two, the lowest first: what's left by the power, then how many times it goes.
+private fn cut(pieces: List[List[Int]], by: Power) -> List[List[Int]] {
+  var out: List[List[Int]] = []
+  for piece in pieces {
+    if compare(piece, by.value) < 0 {
+      out.push(piece)
+      out.push([])
+    } else {
+      let moved = up(piece, by.shift)
+      let found = (if by.inverse.len() == 0 {
+        divide_ready(moved, by.ready)
+      } else {
+        divide_by_inverse(moved, by.ready, by.inverse)
+      })
+      out.push(down(found.remainder, by.shift))
+      out.push(found.quotient)
+    }
+  }
+  out
+}
+
+// The first `count` groups of a short number, the lowest first: see `by_limb`
+// (limbs/dividing.bx) for how a limb is divided.
+private fn take_groups(a: List[Int], group: Int, count: Int) -> List[Int] {
+  let inverse = 1.0 / group.to_float()
+  var left = List.filled(a.len(), 0)
+  for i in 0..a.len() {
+    left[i] = a[i]
+  }
+  var out = List.filled(count, 0)
+  var top = a.len() - 1
+  for g in 0..count {
+    var rest = 0
+    var i = top
+    while i >= 0 {
+      var q = ((rest.to_float() * BASE_F + left[i].to_float()) * inverse).to_int() ?? 0
+      rest = (rest << BITS) +% left[i] -% q *% group
+      while rest < 0 {
+        rest += group
+        q -= 1
+      }
+      while rest >= group {
+        rest -= group
+        q += 1
+      }
+      left[i] = q
+      i -= 1
+    }
+    out[g] = rest
+    if top >= 0 and left[top] == 0 {
+      top -= 1
+    }
+  }
+  out
+}
