@@ -149,7 +149,7 @@ private fn three(a: List[Int], b: List[Int]) -> List[Int] {
 }
 
 /*
-  The school's way, for an a of n limbs and a b of up to MOST_ROWS: four limbs of b at a
+  The school's way, for an a of n limbs and a b of up to 1,000: four limbs of b at a
   time, all along a. Each column adds up its halves of products (limbs/limb.bx), and the
   carries move at the end. The sums use +%, which doesn't look for an overflow: there's
   none.

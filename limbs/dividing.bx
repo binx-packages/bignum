@@ -56,21 +56,12 @@ fn divide_by_limb(a: List[Int], b: Int) -> Division {
 
 /*
   2^104 / b for a b with its 52nd bit, down to a whole number: what `share_of` multiplies by
-  to divide. A Float gives it nearly, and what's left, which is small, says the rest: its low
-  64 bits are enough to know it.
+  to divide. The nearest Float is a whole number here: the right one, or 1 more. What's left
+  says which, and it's so small that its low 64 bits are all of it.
 */
 fn inverse_of_limb(b: Int) -> Int {
-  var x = (BASE_F * BASE_F / b.to_float()).to_int() ?? 0
-  var left = 0 -% x *% b
-  while left < 0 {
-    left += b
-    x -= 1
-  }
-  while left >= b {
-    left -= b
-    x += 1
-  }
-  x
+  let x = (BASE_F * BASE_F / b.to_float()).to_int() ?? 0
+  0 -% x *% b < 0 ? x - 1 : x
 }
 
 /*
@@ -147,7 +138,7 @@ fn by_school(a: List[Int], b: List[Int], shift: Int) -> Division {
   between -0.51 * b and 0.51 * b: a limb of the quotient can be below zero, and the end puts
   that right.
 
-  A column loses at most 2^53 in each row, so its Int holds MOST_ROWS of them. A column has
+  A column loses at most 2^53 in each row, so its Int holds 1,000 of them. A column has
   as many rows as the shorter of divisor and quotient has limbs: below NEWTON.
 */
 private fn school(a: List[Int], b: List[Int], shift: Int) -> List[Int] {

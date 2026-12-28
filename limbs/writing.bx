@@ -13,7 +13,9 @@ import limbs.multiplying.{power, square}
 import limbs.shifting.{bit_length, bits_of, down, up}
 import math
 
-// The pieces are cut until they have at most about this many limbs. Measured.
+// Up to this many limbs the groups are taken off one by one; a longer number is cut in
+// pieces of about SHORT limbs. Measured.
+let AT_ONCE = 60
 let SHORT = 30
 
 // A power of the base, ready to divide by.
@@ -127,7 +129,7 @@ private fn groups_of(a: List[Int], base: Int) -> List[Int] {
   let group = power_of(base, group_digits(base))
   let count = bit_length(a) / (bits_of(group) - 1) + 1
   var groups: List[Int] = []
-  if a.len() <= SHORT {
+  if a.len() <= AT_ONCE {
     groups = take_groups(a, group, count)
   } else {
     // In two, and in two again, until a piece is short: each has as many groups.

@@ -7,7 +7,8 @@
 
   Why 52 bits, when an Int has 64. The product of two limbs is cut in two halves of 52
   bits: `low` and `high`. An Int holds the sum of 2,047 such halves, so a long product adds
-  up whole columns and moves the carries once, at the end. With limbs of 60 or 64 bits
+  up whole columns and moves the carries once, at the end: 1,000 rows, with two halves each,
+  is the most that the ways in this folder take. With limbs of 60 or 64 bits
   there are fewer products, but each one waits for the carry of the one before: measured,
   60 bits are as fast and 64 are slower from 1,024 bits on. A Float has 53 bits, so a limb
   fits in one exactly too, which the Fourier transform and the quotients use.
@@ -21,12 +22,6 @@ let MASK = 0xFFFFFFFFFFFFF
 // The same, for Floats: 2^52 and 2^-52.
 let BASE_F = 4503599627370496.0
 let UNDER_F = 2.220446049250313e-16
-
-/*
-  The most rows that a column adds up before its carries move. A row puts two halves in
-  it, one `low` and one `high`: 1,000 rows are 2,000 halves, and what was there before.
-*/
-let MOST_ROWS = 1000
 
 // The lowest 52 bits of a product.
 @inline

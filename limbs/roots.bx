@@ -5,13 +5,13 @@
 
 import limbs.adding.{add, compare, part, subtract}
 import limbs.dividing.{divide, divide_by_limb}
-import limbs.limb.{BITS}
+import limbs.limb.{BASE_F, BITS}
 import limbs.multiplying.{multiply, power, square}
 import limbs.shifting.{bit_length, bits_of, down, up}
 import math
 
 /*
-  The square root. The highest bits, 52 at most, give theirs by a Float. Then each turn has
+  The square root. The highest bits, 102 at most, give theirs by a Float. Then each turn has
   twice as many right bits as the one before: one step of Newton, with a division as long
   as it needs and no longer. The answer is then right, or 1 too many.
 */
@@ -21,12 +21,11 @@ fn square_root(a: List[Int]) -> List[Int] {
   }
   let half = (bit_length(a) - 1) / 2
   var i = bits_of(half)
-  while i > 0 and half >> (i - 1) <= 25 {
+  while i > 0 and half >> (i - 1) <= 50 {
     i -= 1
   }
   var known = half >> i
-  let first = down(a, 2 * (half - known))[0]
-  var root = [first.to_float().sqrt().to_int() ?? 1]
+  var root = [short_root(down(a, 2 * (half - known)))]
   i -= 1
   while i >= 0 {
     let before = known
@@ -36,6 +35,15 @@ fn square_root(a: List[Int]) -> List[Int] {
     i -= 1
   }
   compare(square(root), a) > 0 ? subtract(root, [1]) : root
+}
+
+// The square root of one or two limbs, up to 102 bits. A Float's root can be 1 too many, and
+// not too few: rounding moves a whole root by less than half of the step between Floats
+// there, so back to itself. What it leaves is small, and right in 64 bits.
+private fn short_root(a: List[Int]) -> Int {
+  let high = a.len() > 1 ? a[1] : 0
+  let root = (high.to_float() * BASE_F + a[0].to_float()).sqrt().to_int() ?? 0
+  (high << BITS) +% a[0] -% root *% root < 0 ? root - 1 : root
 }
 
 /*

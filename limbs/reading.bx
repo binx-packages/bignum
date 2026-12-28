@@ -12,7 +12,9 @@ import limbs.multiplying.{multiply, power, square}
 import limbs.shifting.{bits_of}
 import limbs.writing.{group_digits, power_of}
 
-// How many groups of digits are read the school's way. Measured.
+// Up to this many groups of digits are read the school's way; a longer text goes in pieces
+// of SHORT groups. Measured.
+let AT_ONCE = 80
 let SHORT = 30
 
 /*
@@ -29,7 +31,7 @@ fn read(digits: List[Byte], base: Int) -> List[Int] {
   let each = group_digits(base)
   let group = power_of(base, each)
   let groups = groups_from(digits, each, base)
-  if groups.len() <= SHORT {
+  if groups.len() <= AT_ONCE {
     return trimmed(join_groups(groups, 0, groups.len(), group))
   }
 

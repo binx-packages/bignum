@@ -124,11 +124,9 @@ private fn many_steps(numbers: List[Int], n: Int, k: Int) -> List[Int] {
   }
   var limbs = n
   while true {
-    while limbs > 0 and out[limbs - 1] == 0 {
+    // x is never 0: it's the divisor in the end.
+    while out[limbs - 1] == 0 {
       limbs -= 1
-    }
-    if limbs == 0 {
-      return out
     }
 
     // The 62 bits below the highest of x, of both numbers. They're in three limbs at most.

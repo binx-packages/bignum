@@ -106,7 +106,8 @@ fn read(text: String, how: Reading) -> BigInt! {
   isn't a digit of the base, an underscore that isn't between two, or no digit at all.
 */
 private fn values(text: Bytes, from: Int, base: Int, underscores: Bool) -> List[Byte] {
-  var out: List[Byte] = []
+  var out: List[Byte] = List.filled(text.len() - from + 1, 0)
+  var count = 0
   var bad = 0
   var last_was_digit = false
   for i in from..text.len() {
@@ -124,11 +125,15 @@ private fn values(text: Bytes, from: Int, base: Int, underscores: Bool) -> List[
       if d < 0 or d >= base {
         bad = 1
       }
-      out.push(d & 63)
+      out[count] = d & 63
+      count += 1
       last_was_digit = true
     }
   }
-  out.push(last_was_digit ? bad : 1)
+  while out.len() > count + 1 {
+    let _ = out.pop()
+  }
+  out[count] = last_was_digit ? bad : 1
   out
 }
 

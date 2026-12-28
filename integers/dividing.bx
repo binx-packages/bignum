@@ -20,12 +20,13 @@ extend BigInt {
     (Invalid) when the divisor is 0.
   */
   fn divide(self, by: Whole) -> BigInt! {
-    self.divided(by, "down").quotient
+    let b = not_zero(by.big())
+    signed(self.negative != b.negative, division.divide(self.limbs, b.limbs).quotient)
   }
 
   // What divide leaves, with the sign of this number, as `%` with two Ints: -7 % 2 is -1.
   fn remainder(self, by: Whole) -> BigInt! {
-    self.divided(by, "down").remainder
+    signed(self.negative, division.divide(self.limbs, not_zero(by.big()).limbs).remainder)
   }
 
   // What's left when it's never below zero: -7 modulo 2 is 1. Clocks and days of the week
@@ -36,11 +37,7 @@ extend BigInt {
 
   // Both, rounding as you say: number.divided(12, "floor").
   fn divided(self, by: Whole, rounding: Rounding) -> Divided! {
-    let b = by.big()
-    if b.is_zero() {
-      return Invalid("a number can't be divided by zero")
-    }
-    share(self, b, rounding)
+    share(self, not_zero(by.big()), rounding)
   }
 
   // Both, with a remainder from 0 up, whatever the signs: Euclid's division.
@@ -73,6 +70,10 @@ extend BigInt {
   fn to_multiple(self, of: Whole, rounding: Rounding) -> BigInt! {
     self.divided(of, rounding).quotient.multiply(of)
   }
+}
+
+private fn not_zero(by: BigInt) -> BigInt! {
+  by.is_zero() ? Invalid("a number can't be divided by zero") : by
 }
 
 // a divided by b, which isn't 0.
