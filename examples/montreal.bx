@@ -24,6 +24,17 @@ fn main() -> ! {
   print("Total {total.decimal_text(5, "down")?} $, each {each.decimal_text(2, "half-up")?} $, exactly {each.text()}")
   print("Seven shares give the total back: {each.multiply(7) == total}")
 
+  // A mortgage in Rosemont: 420,000 $ over 25 years at 4.79%, written the French way.
+  let month = bignum.parse_fraction("0.0479")?.divide(12)?
+  let owed = bignum.fraction(1, 1)?.subtract(month.add(1).power(-300)?)
+  let payment = month.multiply(420000).divide(owed)?
+  let french = bignum.Format(places: 2, group: " ", point: ",")
+  print("Each month {payment.format(french)?} $, in all {payment.multiply(300).format(french)?} $")
+
+  // The diagonal of a square of Mount Royal, 1 km wide, in metres: 60 digits, then 3.
+  let diagonal = bignum.big_float(2, 200)?.sqrt()?.multiply(1000)?
+  print("Diagonal {diagonal.text()} m, or {diagonal.scientific_text(3, "half-up")?} m")
+
   // The metro's lines meet: trains every 6, 8 and 10 minutes leave Berri-UQAM together.
   print("Together again after {bignum.of(6).lcm(8).lcm(10).text()} minutes")
 
