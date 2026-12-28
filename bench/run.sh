@@ -1,5 +1,5 @@
 #!/bin/sh
-# The README's speed table: the BinX, Go and Rust programs in turns, three
+# The README's speed table: the BinX, Go and Rust programs in turns, five
 # times, and the best run of each. Needs Go, Rust and Python.
 set -eu
 cd "$(dirname "$0")"
@@ -11,7 +11,7 @@ mkdir -p data/runs
 (cd go && go build -o ../data/bench-go .)
 (cd rust && cargo build --release --quiet --target-dir ../data/target)
 
-for turn in 1 2 3; do
+for turn in 1 2 3 4 5; do
   data/bench-binx > data/runs/binx.$turn
   data/bench-tuned > data/runs/tuned.$turn
   data/bench-go > data/runs/go.$turn

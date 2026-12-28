@@ -22,7 +22,7 @@ fn main() -> ! {
 ```
 
 - **Exact.** Compared with Python and Go on 21,710 cases in every test run, and on some 900,000 more with other seeds while it was written.
-- **Fast on long numbers.** Two numbers of 100,000 digits multiply in 0.75 ms, 3 times faster than Go and 4 times faster than Rust. On numbers of 128 bits it's 2 to 6 times slower than they are: [the whole table](#speed).
+- **Fast on long numbers.** Two numbers of 100,000 digits multiply in 0.75 ms, 3 times faster than Go and 4 times faster than Rust. On numbers of 128 bits it takes 1 to 4 times as long as the faster of the two: [the whole table](#speed).
 - **Made for text from outside.** A limit on the digits, a time that hardly grows faster than the length, and failures with the reason.
 - **Not for secret keys.** The time an operation takes says something about its numbers: [read why](#not-for-secret-keys).
 
@@ -111,9 +111,9 @@ match bignum.parse("514-555") {
 }
 ```
 
-It takes no spaces, no commas and no digits of other alphabets. A text of more than 100,000 digits is refused before any work. That many digits take 3 ms to read and 8 ms to write. Python does this work digit by digit up to 4,300 digits and then stops, because of the same danger.
+It takes no spaces, no commas and no digits of other alphabets. A text of more than 100,000 digits is refused before any work. That many digits take 3 ms to read and 7 ms to write. Python does this work digit by digit up to 4,300 digits and then stops, because of the same danger.
 
-What you do with the number afterwards has a cost too. `power`, `shift_left`, `factorial` and their like refuse an answer of more than 64 million bits. But some work is slow on numbers that are only long: at 2,048 bits, `power_mod` takes 5 ms and `is_prime` 14 ms, and each time the length doubles they take up to 8 times more: at 10,000 digits, `power_mod` takes 7 seconds. For numbers from a client, check `n.bit_length()` first.
+What you do with the number afterwards has a cost too. `power`, `shift_left`, `factorial` and their like refuse an answer of more than 64 million bits. But some work is slow on numbers that are only long: at 2,048 bits, `power_mod` takes 4 ms and `is_prime` 12 ms, and each time the length doubles they take up to 8 times more: at 10,000 digits, `power_mod` takes 7 seconds. For numbers from a client, check `n.bit_length()` first.
 
 ## Calculating
 
@@ -459,7 +459,7 @@ bignum.parse_with("0xff", how)?                      // 255
 
 Three constants say the limits: `MOST_DIGITS` (100,000), `MOST_BITS` (64 million bits, 19 million digits, the longest answer of `power`, `shift_left`, `factorial`, `random_bits` and their like) and `MOST_PLACES` (a million, for `decimal_text`). For `power`, `power_within` takes another. `add` and `multiply` have no limit: their answers are as long as what you give them.
 
-Raise `most_digits` with care for fractions. A million digits as a whole number take 50 ms, but a fraction of two such numbers has to lose their common divisors, and that takes 18 seconds. With 100,000 digits, it's 0.2 seconds.
+Raise `most_digits` with care for fractions. A million digits as a whole number take 50 ms, but a fraction of two such numbers has to lose their common divisors, and that takes 9 seconds. With 100,000 digits, it's 0.1 seconds.
 
 ## Not for secret keys
 
@@ -510,55 +510,73 @@ Each operation makes a new number. 128 bits are 39 digits, and 2,048 bits, 617. 
 
 | 128 bits | bignum | tuned | Go | Rust |
 |---|---|---|---|---|
-| Add | 57 ns | 53 ns | **25 ns** | 51 ns |
-| Multiply | 92 ns | 80 ns | 33 ns | **27 ns** |
-| Square | 84 ns | 72 ns | 32 ns | **27 ns** |
-| Divide 256 bits by 128 | 427 ns | 397 ns | 134 ns | **102 ns** |
-| To text | 229 ns | 214 ns | 165 ns | **110 ns** |
-| From text | 275 ns | 244 ns | 288 ns | **73 ns** |
-| Square root | 580 ns | 519 ns | 343 ns | **158 ns** |
-| `gcd` | 1.10 µs | 0.98 µs | **0.53 µs** | 1.64 µs |
-| `power_mod` | 20.5 µs | 20.5 µs | **6.5 µs** | 8.2 µs |
-| `inverse_mod` | 3.05 µs | 2.81 µs | **0.79 µs** | 12.2 µs |
-| Add two fractions | 3.30 µs | 2.93 µs | **1.33 µs** | 5.58 µs |
+| Add | 57 ns | 53 ns | **24 ns** | 51 ns |
+| Multiply | 55 ns | 57 ns | 32 ns | **27 ns** |
+| Square | 46 ns | 46 ns | 31 ns | **27 ns** |
+| Divide 256 bits by 128 | 229 ns | 229 ns | 132 ns | **101 ns** |
+| To text | 214 ns | 198 ns | 163 ns | **109 ns** |
+| From text | 275 ns | 244 ns | 287 ns | **73 ns** |
+| Square root | 351 ns | 351 ns | 344 ns | **153 ns** |
+| `gcd` | 549 ns | **488 ns** | 542 ns | 1.59 µs |
+| `power_mod` | 7.81 µs | 7.81 µs | **6.53 µs** | 7.82 µs |
+| `inverse_mod` | 1.46 µs | 1.40 µs | **778 ns** | 11.9 µs |
+| Add two fractions | 1.46 µs | 1.34 µs | **1.30 µs** | 5.63 µs |
 
 | 2,048 bits | bignum | tuned | Go | Rust |
 |---|---|---|---|---|
-| Add | 92 ns | 92 ns | **48 ns** | 102 ns |
-| Multiply | 1.10 µs | 1.04 µs | **0.52 µs** | 0.95 µs |
-| Square | 0.79 µs | 0.73 µs | **0.43 µs** | 0.95 µs |
-| Divide 4,096 bits by 2,048 | 3.17 µs | 3.17 µs | **1.13 µs** | 2.50 µs |
-| To text | 6.10 µs | 5.86 µs | **3.19 µs** | 4.96 µs |
-| From text | 3.66 µs | 3.30 µs | 3.90 µs | **1.21 µs** |
-| Square root | 4.39 µs | 4.39 µs | 5.71 µs | **3.99 µs** |
-| `gcd` | 27.3 µs | 25.4 µs | **10.3 µs** | 42.1 µs |
-| `power_mod` | 5.00 ms | 4.75 ms | **2.85 ms** | 3.71 ms |
-| `inverse_mod` | 46.9 µs | 44.9 µs | **14.9 µs** | 477 µs |
+| Add | 88 ns | 92 ns | **49 ns** | 100 ns |
+| Multiply | 854 ns | 854 ns | **536 ns** | 921 ns |
+| Square | 671 ns | 641 ns | **439 ns** | 924 ns |
+| Divide 4,096 bits by 2,048 | 2.20 µs | 2.20 µs | **1.17 µs** | 2.44 µs |
+| To text | **2.69 µs** | **2.69 µs** | 3.11 µs | 4.92 µs |
+| From text | 2.56 µs | 2.20 µs | 3.79 µs | **1.18 µs** |
+| Square root | 3.05 µs | **2.93 µs** | 5.54 µs | 3.84 µs |
+| `gcd` | 9.77 µs | **9.28 µs** | 10.1 µs | 40.9 µs |
+| `power_mod` | 4.00 ms | 3.75 ms | **2.77 ms** | 3.61 ms |
+| `inverse_mod` | 21.5 µs | 20.5 µs | **14.4 µs** | 459 µs |
 
 | 100,000 digits | bignum | tuned | Go | Rust |
 |---|---|---|---|---|
-| Add | 6.84 µs | 8.79 µs | **4.44 µs** | 9.05 µs |
-| Multiply | 0.75 ms | **0.72 ms** | 2.34 ms | 3.17 ms |
-| Square | 0.50 ms | **0.47 ms** | 1.52 ms | 3.13 ms |
-| Divide 200,000 digits by 100,000 | 4.00 ms | **3.62 ms** | 4.73 ms | 8.62 ms |
-| To text | 8.00 ms | 7.50 ms | **3.90 ms** | 8.17 ms |
-| From text | 2.62 ms | **2.50 ms** | 7.14 ms | 9.28 ms |
-| Square root | **2.38 ms** | **2.38 ms** | 25.3 ms | 27.2 ms |
-| `gcd` | 187 ms | 159 ms | **68.9 ms** | 545 ms |
+| Add | 6.84 µs | 8.79 µs | **4.34 µs** | 8.79 µs |
+| Multiply | 750 µs | **719 µs** | 2.28 ms | 3.04 ms |
+| Square | **500 µs** | **500 µs** | 1.45 ms | 3.14 ms |
+| Divide 200,000 digits by 100,000 | **3.75 ms** | **3.75 ms** | 4.69 ms | 8.65 ms |
+| To text | 6.50 ms | 6.50 ms | **3.86 ms** | 8.22 ms |
+| From text | 2.50 ms | **2.38 ms** | 6.91 ms | 9.31 ms |
+| Square root | **2.25 ms** | **2.25 ms** | 25.3 ms | 27.5 ms |
+| `gcd` | 86.0 ms | 81.0 ms | **66.9 ms** | 551 ms |
 
 | Others | bignum | tuned | Go | Rust |
 |---|---|---|---|---|
-| `is_prime` of 2^521 - 1 | 0.81 ms | 0.78 ms | **0.31 ms** | – |
-| `factorial(1000)` | 29.3 µs | **26.4 µs** | 41.3 µs | 49.5 µs |
-| 1/3 + 2/7 | 244 ns | 244 ns | **174 ns** | 280 ns |
+| `is_prime` of 2^521 - 1 | 312 µs | **297 µs** | 304 µs | – |
+| `factorial(1000)` | 21.5 µs | **20.5 µs** | 40.0 µs | 49.5 µs |
+| 1/3 + 2/7 | 244 ns | 244 ns | **167 ns** | 251 ns |
+
+| `BigFloat`, 128 bits | bignum | tuned | Go |
+|---|---|---|---|
+| Add | 259 ns | 259 ns | **63 ns** |
+| Multiply | 191 ns | 183 ns | **63 ns** |
+| Divide | 427 ns | 427 ns | **199 ns** |
+| Square root | 854 ns | 854 ns | **473 ns** |
+| To text, the shortest | **2.20 µs** | 2.32 µs | 3.19 µs |
+| From text | 1.10 µs | 1.04 µs | **820 ns** |
+
+| `BigFloat`, 2,048 bits | bignum | tuned | Go |
+|---|---|---|---|
+| Add | 397 ns | 366 ns | **112 ns** |
+| Multiply | 1.04 µs | 977 ns | **577 ns** |
+| Divide | 2.44 µs | 2.56 µs | **1.41 µs** |
+| Square root | 6.35 µs | 6.10 µs | **5.72 µs** |
+| To text, the shortest | 14.2 µs | **13.7 µs** | 316 µs |
+| From text | 7.81 µs | **6.84 µs** | 8.81 µs |
 
 "bignum" is the default build. "Tuned" is `--unchecked --no-preempt`, which turns off the checks of overflow and of list indexes. It changes little, because the arithmetic already runs in the loops that the compiler hands to LLVM.
 
-**Where it wins, and why.** Long numbers are multiplied with a Fourier transform. Go and Rust stop at Karatsuba and Toom-3, whose time grows faster. Division, square roots and reading a text are made of products, so they win too. A `BigFloat` is written from the bits that it needs and no more, where Go writes the whole number and then rounds it.
+**Where it wins, and why.** Long numbers are multiplied with a Fourier transform. Go and Rust stop at Karatsuba and Toom-3, whose time grows faster. Division, square roots and reading a text are made of products, so they win too. The shortest text of a long `BigFloat` is written faster than in Go for the same reason.
 
-**Where it loses, and why.** At 2,048 bits, Go's assembly adds products of 64 bits by 64 with the processor's carry, and BinX can't reach the carry: so a limb here has 52 bits, which leave room for sums, and there are 1.5 times more products. Each product takes the same time as Go's. At 128 bits, the arithmetic is short and the rest counts: a new list and a new number, some 15 ns each, and a call into the compiled loops. If your numbers fit in 38 digits, a Decimal is faster than all of this.
+**Where it loses, and why.** At 2,048 bits, Go's assembly adds products of 64 bits by 64 with the processor's carry, and BinX can't reach the carry: so a limb here has 52 bits, which leave room for sums, and there are 1.5 times more products. Each product takes the same time as Go's. At 128 bits, the arithmetic is short and the rest counts: a new list and a new number, some 15 ns each, and a call into the compiled loops. A `BigFloat` pays this several times in each function, so short ones take 2 to 4 times as long as Go's. If your numbers fit in 38 digits, a Decimal is faster than all of this.
 
-How it was measured: `bench/run.sh`, Go 1.25.4, num-bigint 0.4.8, three rounds taking turns, the best of each, and the three programs give the same answers. The computer was shared with other work (load average 6 to 13): earlier rounds agreed within 10%, but measure again before you rely on small differences. The clock of BinX counts milliseconds, so each number is the average over 15 ms or more.
+How it was measured: `bench/run.sh`, Go 1.25.4, num-bigint 0.4.8, five rounds taking turns, the best of each, and the three programs give the same answers. The computer was shared with other work (load average 10 to 22), so the best round counts, and you should measure again before you rely on small differences. The clock of BinX counts milliseconds, so each number is the average over 15 ms or more.
 
 ## How it works
 
@@ -584,7 +602,7 @@ The others were measured, on products of 256 to 4,096 bits: 60 bits take the sam
 - **No operators**: `a.add(b)`, and not `a + b`. The language has none for types of a package.
 - **No changing in place.** Go's `z.Add(x, y)` uses the memory of `z` again. In BinX a value never changes, so no other part of the program can see your number become another one. The price is a new list for each operation, some 15 ns.
 - **No type without a sign**, as Rust's `BigUint`. A `BigInt` does its work: `parse` and `from_digits` give what the text says, `from_bytes`, `random_below` and `modulo` never give a number below 0, and `n.is_negative()` is the check to make on what comes from outside. `subtract` can go below 0, where a `BigUint` would panic.
-- **`gcd` has no fast way for very long numbers.** Neither have Go and Rust. 100,000 digits take 0.2 s, and a million, 18 s. Fractions of long numbers pay this at each step.
+- **`gcd` has no fast way for very long numbers.** Neither have Go and Rust. 100,000 digits take 0.1 s, and a million, 9 s. Fractions of long numbers pay this at each step.
 - **The longest answers** of powers, shifts and factorials have 64 million bits. `add` and `multiply` can go on.
 - **`parse_fraction` doesn't read hexadecimal fractions** (`0x1.8p3`), as Go's `Rat.SetString` does: `parse_float_with` does, and its `to_fraction()` is exact.
 - **There's no Float of 32 bits.** `with_precision(24)` rounds as one, but for numbers under 2^-126, where a Float of 32 bits has fewer.
@@ -596,7 +614,7 @@ The others were measured, on products of 256 to 4,096 bits: 60 bits take the sam
 ./test.sh
 ```
 
-TESTCOUNT tests, and every line of the package runs. `./test.sh` is `binx test --coverage --min 100`.
+58 tests, and every line of the package runs. `./test.sh` is `binx test --coverage --min 100`.
 
 | File in `tests/` | What it checks |
 |---|---|
