@@ -1,0 +1,64 @@
+/*
+  tests/floats_test.bx: BigFloat, against exact fractions rounded by Python.
+*/
+
+import bignum
+import tests.tools.vectors.{bits_of, cases, float_from, slashed}
+
+fn test_floats() -> ! {
+  for c in cases("floats")? {
+    match c.name {
+      "with_int" -> {
+        let a = c.float(0, c.count(1), c.rounding(3)?)?
+        let n = c.number(2)?
+        let answers = [a.add(n), a.subtract(n), a.multiply(n)?, a.divide(n)?]
+        for i in 0..4 {
+          c.expect(2 * i, bits_of(answers[i])?)
+          c.expect(2 * i + 1, "{answers[i].side}")
+          assert_eq(answers[i].precision, a.precision)
+        }
+        c.expect(8, "{a.compare(n)}")
+      }
+
+      "from_fraction" -> {
+        let how = bignum.FloatSettings(precision: c.count(1), rounding: c.rounding(2)?)
+        let found = bignum.big_float_with(c.fraction(0)?, how)?
+        c.expect(0, bits_of(found)?)
+        c.expect(1, "{found.side}")
+      }
+
+      "sqrt" -> {
+        let a = c.float(0, c.count(1), c.rounding(3)?)?
+        let found = a.with_precision(c.count(2))?.sqrt()?
+
+        // The root of the whole number: with_precision may have cut it before.
+        if a.with_precision(c.count(2))?.is_exact() {
+          c.expect(0, bits_of(found)?)
+          c.expect(1, "{found.side}")
+        }
+      }
+
+      "digits" -> {
+        let a = c.float(0, 300, "half-even")?
+        let rounding = c.rounding(1)?
+        c.expect(0, a.decimal_text(c.count(2), rounding)?)
+        c.expect(1, a.scientific_text(c.count(3), rounding)?)
+        c.expect_number(2, a.round(rounding)?)?
+        c.expect(3, slashed(a.to_fraction()?)?)
+      }
+
+      _ -> {
+        // Python's shortest text of a Float is the same as here, and BinX reads it back.
+        let x = float_from(c.given[0])?
+        let a = bignum.big_float(x, 53)?
+        assert(bignum.parse_float(c.answers[0], 53)?.equals(a))
+        assert_eq(a.text().to_float() ?? 0.0, x)
+        c.expect(0, a.format(bignum.Format(style: "scientific"))?)
+        assert_eq(a.to_float(), x)
+        if c.answers[1] != "-" {
+          c.expect_number(1, a.trunc()?)?
+        }
+      }
+    }
+  }
+}

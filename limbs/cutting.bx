@@ -1,0 +1,72 @@
+/*
+  limbs/cutting.bx: take the lowest bits off a number, and round what stays.
+*/
+
+import limbs.limb.{BITS, MASK}
+import limbs.shifting.{bit_length}
+
+// A size that was rounded: `moved` is -1 when it went down, 0 when nothing was lost, and 1
+// when it went up.
+type Cut {
+  limbs: List[Int]
+  moved: Int
+}
+
+/*
+  a / 2^count, rounded. `more` says that the true number is a little above a, by less than
+  1. `less`, `half` and `over` say if the answer goes up when what's cut is under a half,
+  a half, or over it: 0 for no, 1 for yes, and 2 for only from an odd one.
+*/
+fn cut(a: List[Int], count: Int, more: Bool, less: Int, half: Int, over: Int) -> Cut {
+  let keep = bit_length(a) - count
+  var limbs = cut_and_round(a, count, keep > 0 ? (keep + BITS - 1) / BITS : 0, more, less, half, over)
+  let moved = limbs.pop() ?? 0
+  Cut(limbs, moved)
+}
+
+// The limbs of the answer, and `moved` after them.
+private fn cut_and_round(a: List[Int], count: Int, keep: Int, more: Bool, less: Int, half: Int, over: Int) -> List[Int] {
+  let limbs = count / BITS
+  let bits = count % BITS
+  var out = List.filled(keep, 0)
+  for i in 0..keep {
+    let next = limbs + i + 1 < a.len() ? a[limbs + i + 1] : 0
+    out[i] = (a[limbs + i] >> bits) | ((next << (BITS - bits)) & MASK)
+  }
+
+  // The highest bit that goes, and whether there's a 1 under it.
+  let at = (count - 1) / BITS
+  let spot = (count - 1) % BITS
+  let highest = count > 0 and at < a.len() ? (a[at] >> spot) & 1 : 0
+  var under = more ? 1 : 0
+  if count > 0 {
+    if at < a.len() {
+      under = under | (a[at] & ((1 << spot) - 1))
+    }
+    for i in 0..at < a.len() ? at : a.len() {
+      under = under | a[i]
+    }
+  }
+
+  if highest == 0 and under == 0 {
+    out.push(0)
+    return out
+  }
+  let rule = highest == 0 ? less : (under == 0 ? half : over)
+  if rule == 0 or (rule == 2 and (keep == 0 or out[0] & 1 == 0)) {
+    out.push(-1)
+    return out
+  }
+  var i = 0
+  while i < keep and out[i] == MASK {
+    out[i] = 0
+    i += 1
+  }
+  if i < keep {
+    out[i] = out[i] + 1
+  } else {
+    out.push(1)
+  }
+  out.push(1)
+  out
+}

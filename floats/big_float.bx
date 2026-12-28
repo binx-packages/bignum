@@ -1,0 +1,271 @@
+/*
+  floats/big_float.bx: BigFloat, a number with as many bits as you say, kept and rounded in
+  base 2 as a Float is.
+
+  The type is in several files: this one has what it holds, its settings, its sign and
+  comparing. The rest is beside it, by topic.
+*/
+
+import floats.{calculating, conversions, printing}
+import integers.big_int.{BigInt}
+import integers.limits.{MOST_BITS}
+import integers.rounding.{Rounding, Side, side_of, steps}
+import limbs.adding as limbs
+import limbs.cutting.{cut}
+import limbs.shifting.{bit_length, trailing_zeros, up}
+
+// The most and the least a BigFloat goes to: from 2^-2147483647 to 2^2147483647, some
+// 646 million digits. The same as Go's.
+let MOST_EXPONENT = 2_147_483_647
+
+/*
+  A number as size * 2^exponent, and the bits it promises (0 when it promises nothing: an
+  Int takes the precision of the BigFloat it's added to).
+*/
+type Parts {
+  negative: Bool
+  limbs: List[Int]
+  exponent: Int
+  precision: Int
+}
+
+/*
+  What the functions of a BigFloat take beside another one: an Int or a BigInt, which are
+  exact. A Fraction, a Decimal and a Float aren't there, because nothing says how to round
+  them: bignum.big_float(x, 200)? does.
+*/
+interface Binary {
+  fn parts(self) -> Parts
+}
+
+extend Int implements Binary {
+  fn parts(self) -> Parts {
+    let n = self.big()
+    Parts(n.negative, n.limbs, 0, 0)
+  }
+}
+
+extend BigInt implements Binary {
+  fn parts(self) -> Parts {
+    Parts(self.negative, self.limbs, 0, 0)
+  }
+}
+
+/*
+  Make one with bignum.big_float(5, 200)? or bignum.parse_float("0.1", 200)?, never by
+  hand. A value never changes; every function gives a new one, rounded to the precision of
+  the longer of the two, the way that this one says.
+
+  Compare with equals and compare. == looks at the settings too: the same number with
+  another precision is another value.
+*/
+type BigFloat implements Binary {
+  negative: Bool
+
+  // The number is limbs * 2^exponent, with no zero limb at either end.
+  limbs: List[Int]
+  exponent: Int
+
+  // The most bits that it can have, from the highest 1.
+  precision: Int
+  rounding: Rounding
+
+  // Where the last function left it, next to the exact answer.
+  side: Side
+
+  fn parts(self) -> Parts {
+    Parts(self.negative, self.limbs, self.exponent, self.precision)
+  }
+
+  // ================================================================ settings
+
+  // Rounded to this many bits, 1 or more. More bits than it has change nothing now, only
+  // what's calculated from it.
+  fn with_precision(self, bits: Int) -> BigFloat! {
+    check_precision(bits)
+    settle(self.negative, self.limbs, self.exponent, false, bits, self.rounding)
+  }
+
+  // The same number, that rounds another way from now on.
+  fn with_rounding(self, rounding: Rounding) -> BigFloat {
+    BigFloat(self.negative, self.limbs, self.exponent, self.precision, rounding, "exact")
+  }
+
+  // Was nothing lost in the last function?
+  fn is_exact(self) -> Bool {
+    self.side == "exact"
+  }
+
+  // The fewest bits that hold this number exactly: 3 for 5 and for 0.625, 0 for 0.
+  fn least_precision(self) -> Int {
+    bit_length(self.limbs) - trailing_zeros(self.limbs)
+  }
+
+  // ================================================================ its sign and size
+
+  // -1, 0 or 1. There's no -0.
+  fn sign(self) -> Int {
+    if self.limbs.len() == 0 {
+      return 0
+    }
+    self.negative ? -1 : 1
+  }
+
+  fn is_zero(self) -> Bool {
+    self.limbs.len() == 0
+  }
+
+  fn is_negative(self) -> Bool {
+    self.negative
+  }
+
+  fn is_positive(self) -> Bool {
+    self.limbs.len() > 0 and not self.negative
+  }
+
+  fn is_whole(self) -> Bool {
+    self.exponent >= 0 or trailing_zeros(self.limbs) >= -self.exponent
+  }
+
+  // Without the sign: 1.5 for -1.5.
+  fn abs(self) -> BigFloat {
+    self.with_sign(false)
+  }
+
+  fn negate(self) -> BigFloat {
+    self.with_sign(self.is_positive())
+  }
+
+  private fn with_sign(self, negative: Bool) -> BigFloat {
+    BigFloat(negative, self.limbs, self.exponent, self.precision, self.rounding, "exact")
+  }
+
+  // The e for which the size is from 2^(e - 1) up to 2^e: 3 for 5, and 0 for 0.5. 0 for 0.
+  fn size_exponent(self) -> Int {
+    self.limbs.len() == 0 ? 0 : self.exponent + bit_length(self.limbs)
+  }
+
+  // Times 2^count, exactly; below 0, divided. Fails (Invalid) when the exponent would be
+  // out of the range (MOST_EXPONENT).
+  fn times_power_of_two(self, count: Int) -> BigFloat! {
+    if count > 4 * MOST_EXPONENT or count < -4 * MOST_EXPONENT {
+      return self.is_zero() ? self : out_of_range(count > 0)
+    }
+    in_range(BigFloat(self.negative, self.limbs, self.is_zero() ? 0 : self.exponent + count, self.precision, self.rounding, "exact"))
+  }
+
+  // ================================================================ comparing
+
+  // -1, 0 or 1: smaller than the other, the same, or bigger. Exact, whatever the settings.
+  fn compare(self, other: Binary) -> Int {
+    let b = other.parts()
+    let sign = b.limbs.len() == 0 ? 0 : (b.negative ? -1 : 1)
+    if self.sign() != sign {
+      return self.sign() < sign ? -1 : 1
+    }
+    sign * compare_sizes(self.parts(), b)
+  }
+
+  // The same number, whatever the settings.
+  fn equals(self, other: Binary) -> Bool {
+    self.compare(other) == 0
+  }
+
+  fn less_than(self, other: Binary) -> Bool {
+    self.compare(other) < 0
+  }
+
+  fn greater_than(self, other: Binary) -> Bool {
+    self.compare(other) > 0
+  }
+
+  fn at_least(self, other: Binary) -> Bool {
+    self.compare(other) >= 0
+  }
+
+  fn at_most(self, other: Binary) -> Bool {
+    self.compare(other) <= 0
+  }
+
+  // The smaller of the two.
+  fn min(self, other: BigFloat) -> BigFloat {
+    self.compare(other) <= 0 ? self : other
+  }
+
+  // The bigger of the two.
+  fn max(self, other: BigFloat) -> BigFloat {
+    self.compare(other) >= 0 ? self : other
+  }
+}
+
+// Two sizes: the exponents of their highest bits first, and then bit by bit.
+fn compare_sizes(a: Parts, b: Parts) -> Int {
+  let high = a.exponent + bit_length(a.limbs)
+  let other = b.exponent + bit_length(b.limbs)
+  if high != other or a.limbs.len() == 0 {
+    return high < other ? -1 : (high > other ? 1 : 0)
+  }
+
+  // The highest bits are at the same place, so this moves one by the length of the other.
+  if a.exponent >= b.exponent {
+    limbs.compare(up(a.limbs, a.exponent - b.exponent), b.limbs)
+  } else {
+    limbs.compare(a.limbs, up(b.limbs, b.exponent - a.exponent))
+  }
+}
+
+// ================================================================ rounding
+
+/*
+  The BigFloat for limbs * 2^exponent, rounded to `precision` bits. `more` says that the
+  true number is a little above, by less than 1 * 2^exponent: then there have to be more
+  bits than `precision`.
+*/
+fn settle(negative: Bool, size: List[Int], exponent: Int, more: Bool, precision: Int, rounding: Rounding) -> BigFloat {
+  let extra = bit_length(size) - precision
+  if extra <= 0 {
+    return settled(negative, size, exponent, precision, rounding, "exact")
+  }
+  let rule = steps(rounding, negative)
+  let found = cut(size, extra, more, rule.less, rule.half, rule.over)
+  settled(negative, found.limbs, exponent + extra, precision, rounding, side_of(found.moved, negative))
+}
+
+// Without the zero limbs at the low end, so that short numbers stay short.
+private fn settled(negative: Bool, size: List[Int], exponent: Int, precision: Int, rounding: Rounding, side: Side) -> BigFloat {
+  if size.len() == 0 {
+    return BigFloat(false, [], 0, precision, rounding, side)
+  }
+  if size[0] != 0 {
+    return BigFloat(negative, size, exponent, precision, rounding, side)
+  }
+  var zeros = 1
+  while size[zeros] == 0 {
+    zeros += 1
+  }
+  BigFloat(negative, size.slice(zeros, size.len()), exponent + 52 * zeros, precision, rounding, side)
+}
+
+// ================================================================ limits
+
+fn check_precision(bits: Int) -> ! {
+  if bits < 1 or bits > MOST_BITS {
+    return Invalid("a precision goes from 1 to {MOST_BITS} bits, not {bits}")
+  }
+}
+
+// The number itself, or a failure when its exponent is too far from 0.
+fn in_range(x: BigFloat) -> BigFloat! {
+  let high = x.size_exponent()
+  if high > MOST_EXPONENT or high < -MOST_EXPONENT {
+    return out_of_range(high > 0)
+  }
+  x
+}
+
+fn out_of_range(big: Bool) -> BigFloat! {
+  if big {
+    return Invalid("the answer is too big for a BigFloat: over 2^{MOST_EXPONENT}")
+  }
+  Invalid("the answer is too close to 0 for a BigFloat: under 2^-{MOST_EXPONENT}")
+}

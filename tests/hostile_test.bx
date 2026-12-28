@@ -82,3 +82,36 @@ fn test_long_arithmetic() -> ! {
   assert_eq(x.square().add(5).sqrt()?, x)
   assert_eq(x.multiply(y).gcd(y.multiply(bignum.of(11))), y.multiply(x.gcd(11)))
 }
+
+// The same for a BigFloat, with exponents that nobody can write out: 1e999999999 has 3,000
+// million bits, and neither reading it nor writing it may work them out.
+fn test_floats_at_random() -> ! {
+  let start = time.now_ms()
+  let how = bignum.FloatSettings(precision: 70, underscores: true, prefixes: true)
+  var pieces = PIECES
+  for piece in ["p", "p-", "999999", "0.000", "e646456990", "p-2147483600"] {
+    pieces.push(piece)
+  }
+  var read = 0
+  for round in 0..20000 {
+    var text = ""
+    for i in 0..dice(round, 7) {
+      text += pieces[dice(round * 10 + i, pieces.len())]
+    }
+    match bignum.parse_float_with(text, how) {
+      ok(x) -> {
+        read += 1
+        assert(bignum.parse_float(x.text(), 70)?.equals(x), text)
+        assert(bignum.parse_float_with(x.hex_text(), how)?.equals(x), text)
+      }
+      err(e) -> assert(e.message.len() < 200, text)
+    }
+  }
+  assert(read > 800, "{read}")
+
+  // The longest text, and the ends that make the shortest digits work the hardest.
+  let long = bignum.parse_float("0." + "7".repeat(99999), 400000)?
+  assert_eq(long.decimal_text(99999, "half-even")?, "0." + "7".repeat(99999))
+  assert(bignum.parse_float(long.text(), 400000)?.equals(long))
+  assert(time.now_ms() - start < 60000)
+}

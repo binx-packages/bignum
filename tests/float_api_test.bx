@@ -1,0 +1,243 @@
+/*
+  tests/float_api_test.bx: each function of a BigFloat on a number whose answer is easy to
+  see, and what each failure says.
+*/
+
+import bignum.{BigFloat, FloatSettings, Rounding}
+import tests.tools.vectors.{is_invalid}
+
+let TOO_BIG = "the answer is too big for a BigFloat: over 2^2147483647"
+let TOO_SMALL = "the answer is too close to 0 for a BigFloat: under 2^-2147483647"
+
+private fn said(result: BigFloat!) -> String {
+  match result {
+    ok(x) -> x.text()
+    err(e) -> is_invalid(e) ? e.message : "another kind: {e.message}"
+  }
+}
+
+private fn text_said(result: String!) -> String {
+  match result {
+    ok(text) -> text
+    err(e) -> is_invalid(e) ? e.message : "another kind: {e.message}"
+  }
+}
+
+private fn number_said(result: bignum.BigInt!) -> String {
+  match result {
+    ok(n) -> n.text()
+    err(e) -> is_invalid(e) ? e.message : "another kind: {e.message}"
+  }
+}
+
+// ================================================================ making one
+
+fn test_from_other_types() -> ! {
+  let tenth: Decimal = 0.1
+  assert_eq(bignum.big_float(5, 10)?.text(), "5")
+  assert_eq(bignum.big_float(0.1, 53)?.text(), "0.1")
+  assert_eq(bignum.big_float(0.1, 80)?.text(), "0.1000000000000000055511151")
+  assert_eq(bignum.big_float(tenth, 80)?.text(), "0.1")
+  assert_eq(bignum.big_float(bignum.fraction(1, 3)?, 20)?.text(), "0.3333335")
+  assert_eq(bignum.big_float(bignum.of(10).power(30)?, 100)?.text(), "1e30")
+  assert_eq(bignum.big_float(bignum.big_float(0.1, 53)?, 10)?.text(), "0.1")
+  assert_eq(bignum.big_float(-0.0, 10)?.text(), "0")
+
+  let down = bignum.big_float_with(tenth, FloatSettings(precision: 53, rounding: "down"))?
+  assert(down.less_than(bignum.big_float(tenth, 60)?))
+  assert_eq(down.rounding, Rounding.from("down")?)
+  assert_eq(bignum.big_float_with(1, FloatSettings())?.precision, 128)
+
+  assert_eq(said(bignum.big_float(0.0 / 0.0, 53)), "NaN isn't a number that a BigFloat can say")
+  assert_eq(said(bignum.big_float(1.0 / 0.0, 53)), "inf isn't a number that a BigFloat can say")
+  let wrong = "a precision goes from 1 to 64000000 bits, not 0"
+  assert_eq(said(bignum.big_float(5, 0)), wrong)
+  assert_eq(said(bignum.big_float(0.5, 0)), wrong)
+  assert_eq(said(bignum.big_float(tenth, 0)), wrong)
+  assert_eq(said(bignum.big_float(5, 10)?.with_precision(0)), wrong)
+  assert_eq(said(bignum.parse_float("5", 64000001)), "a precision goes from 1 to 64000000 bits, not 64000001")
+}
+
+fn test_parse() -> ! {
+  for pair in [
+    "5 5", "-0 0", "+1.5 1.5", ".5 0.5", "5. 5", "1.50e1 15", "15E-1 1.5", "1e+2 100", "3p4 48", "3P-1 1.5",
+    "0e999999999999999999 0", "00012.500 12.5", "1e21 1e21", "123456789012345678901 123456789012345678901",
+    "0.000001 0.000001", "0.0000001 1e-7", "-2.5e-9 -2.5e-9",
+  ] {
+    let halves = pair.split(" ")
+    assert_eq(bignum.parse_float(halves[0], 100)?.text(), halves[1])
+  }
+  for wrong in ["", "-", ".", "-.", "e5", "1e", "1e+", "1e5.5", "1.2.3", "1..2", "1.-2", "0x10", " 1", "1,5", "NaN", "inf", "1f", "é", "1_000", "1e1234567890123456789", "1/2", "1ee5", "1pe"] {
+    assert_eq(said(bignum.parse_float(wrong, 53)), "\"{wrong}\" isn't a number in base 10, with a point or not")
+  }
+  assert_eq(said(bignum.parse_float("x".repeat(90), 53)), "\"{"x".repeat(40)}...\" isn't a number in base 10, with a point or not")
+}
+
+fn test_parse_with_settings() -> ! {
+  let how = FloatSettings(precision: 60, underscores: true, prefixes: true)
+  for pair in ["1_000.2_5 1000.25", "0x1.8p3 12", "-0X.Fp0 -0.9375", "0b1.1 1.5", "0B11 3", "0o17.4 15.5", "0O7 7", "0x1e 30", "017 17"] {
+    let halves = pair.split(" ")
+    assert_eq(bignum.parse_float_with(halves[0], how)?.text(), halves[1])
+  }
+  for wrong in ["1_.5", "1._5", "1.5_", "_1.5", "1__0", "1_e5", "0x", "0b2", "0x1e+5", "0x1.8g"] {
+    assert(said(bignum.parse_float_with(wrong, how)).contains("isn't a number in base"), wrong)
+  }
+  assert_eq(bignum.parse_float_with("a.8", FloatSettings(base: 16))?.text(), "10.5")
+  assert_eq(said(bignum.parse_float_with("5", FloatSettings(base: 7))), "there's no base 7 for a BigFloat: 2, 8, 10 or 16")
+
+  let short = FloatSettings(most_digits: 5)
+  assert_eq(said(bignum.parse_float_with("1234.56", short)), "this number has 6 digits, more than the 5 allowed")
+  assert_eq(said(bignum.parse_float_with("1".repeat(60), short)), "this number has 60 characters, too many for the 5 digits allowed")
+}
+
+// ================================================================ settings and signs
+
+fn test_settings() -> ! {
+  let third = bignum.big_float(1, 10)?.divide(3)?
+  assert_eq("{third.side}", "above")
+  assert(not third.is_exact() and third.abs().is_exact())
+  assert_eq(third.with_rounding("up").with_precision(4)?.text(), "0.34")
+  assert_eq(third.with_precision(4)?.is_exact(), false)
+  assert_eq(third.with_precision(400)?.equals(third), true)
+  assert_eq(bignum.big_float(5, 100)?.least_precision(), 3)
+  assert_eq(bignum.big_float(0, 100)?.least_precision(), 0)
+  let longer = third.add(bignum.big_float(1, 77)?)
+  assert_eq(longer.precision, 77)
+}
+
+fn test_signs_and_comparing() -> ! {
+  let x = bignum.big_float(-1.5, 53)?
+  let zero = bignum.big_float(0, 53)?
+  assert_eq([x.sign(), zero.sign(), x.negate().sign()], [-1, 0, 1])
+  assert(x.is_negative() and not x.is_positive() and not x.is_zero() and not x.is_whole() and zero.is_whole())
+  assert(bignum.big_float(6, 53)?.is_whole())
+  assert_eq(x.abs().text(), "1.5")
+  assert_eq(x.negate().negate().text(), "-1.5")
+  assert_eq(zero.negate().sign(), 0)
+  assert_eq([x.size_exponent(), zero.size_exponent(), bignum.big_float(0.5, 53)?.size_exponent()], [1, 0, 0])
+
+  assert(x.less_than(-1) and x.greater_than(-2) and x.at_least(-2) and x.at_most(-1) and x.equals(bignum.big_float(-1.5, 200)?))
+  assert(not x.less_than(-2) and not x.greater_than(-1) and not x.at_least(-1) and not x.at_most(-2) and not x.equals(-1))
+  assert_eq([x.compare(5), x.compare(0), zero.compare(0), zero.compare(bignum.of(-3)), x.negate().compare(2)], [-1, -1, 0, 1, -1])
+  assert_eq(x.min(zero).text(), "-1.5")
+  assert_eq(zero.min(x).text(), "-1.5")
+  assert_eq(x.max(zero).text(), "0")
+  assert_eq(zero.max(x).text(), "0")
+
+  // The same highest bit, with the low ones on either side.
+  let long = bignum.big_float(bignum.of(3).shift_left(200)?.add(1), 300)?
+  assert_eq(long.compare(bignum.big_float(3, 53)?.times_power_of_two(200)?), 1)
+  assert_eq(bignum.big_float(3, 53)?.times_power_of_two(200)?.compare(long), -1)
+}
+
+// ================================================================ calculating
+
+fn test_calculating() -> ! {
+  let x = bignum.big_float(1.5, 53)?
+  let zero = bignum.big_float(0, 53)?
+  assert_eq(x.add(1).text(), "2.5")
+  assert_eq(x.subtract(bignum.of(2)).text(), "-0.5")
+  assert_eq(x.multiply(-3)?.text(), "-4.5")
+  assert_eq(x.square()?.text(), "2.25")
+  assert_eq(x.divide(4)?.text(), "0.375")
+  assert_eq(bignum.big_float(2, 100)?.sqrt()?.text(), "1.414213562373095048801688724209")
+  assert_eq([x.add(0).text(), zero.add(3).text(), zero.subtract(3).text(), x.subtract(x).text()], ["1.5", "3", "-3", "0"])
+  assert_eq([zero.multiply(x)?.text(), zero.divide(x)?.text(), zero.sqrt()?.text(), zero.square()?.text()], ["0", "0", "0", "0"])
+  assert_eq(said(x.divide(0)), "a number can't be divided by zero")
+  assert_eq(said(x.negate().sqrt()), "a number below 0 has no square root")
+}
+
+// Very far exponents: each step takes no time and no memory, and nothing becomes infinite
+// or 0 by itself.
+fn test_far_exponents() -> ! {
+  let big = bignum.big_float(1.5, 53)?.times_power_of_two(2147483646)?
+  let small = bignum.big_float(1.5, 53)?.times_power_of_two(-2147483640)?
+  assert_eq("{big.add(1).side}", "below")
+  assert_eq("{big.subtract(1).side}", "above")
+  assert(big.add(1).equals(big) and small.add(big).equals(big))
+  assert_eq(big.with_rounding("down").subtract(1).compare(big), -1)
+  assert_eq(big.with_rounding("up").add(small).compare(big), 1)
+  assert_eq(big.scientific_text(6, "half-up")?, "6.60605e646456992")
+  assert(bignum.parse_float(big.text(), 53)?.equals(big) and bignum.parse_float(small.text(), 53)?.equals(small))
+  assert_eq(big.compare(small), 1)
+
+  assert_eq(said(big.multiply(2)), TOO_BIG)
+  assert_eq(said(big.square()), TOO_BIG)
+  assert_eq(said(big.divide(small)), TOO_BIG)
+  assert_eq(said(small.multiply(small)), TOO_SMALL)
+  assert_eq(said(small.divide(big)), TOO_SMALL)
+  assert_eq(said(big.times_power_of_two(9223372036854775807)), TOO_BIG)
+  assert_eq(said(big.times_power_of_two(-9223372036854775807)), TOO_SMALL)
+  assert_eq(said(big.times_power_of_two(1)), TOO_BIG)
+  assert_eq(bignum.big_float(0, 53)?.times_power_of_two(9223372036854775807)?.sign(), 0)
+  assert_eq(said(bignum.parse_float("1e999999999", 53)), TOO_BIG)
+  assert_eq(said(bignum.parse_float("1e-999999999999999999", 53)), TOO_SMALL)
+  assert_eq(said(bignum.parse_float("1p2147483647", 53)), TOO_BIG)
+
+  let long = "the answer would have more than 64000000 bits, the most allowed"
+  assert_eq(number_said(big.trunc()), long)
+  assert_eq(small.ceil()?.text(), "1")
+  assert_eq(big.to_int(), none)
+  match big.to_fraction() {
+    ok(_) -> panic("a fraction of 2 billion bits")
+    err(e) -> assert_eq(e.message, long)
+  }
+  match small.to_fraction() {
+    ok(_) -> panic("a fraction of 2 billion bits")
+    err(e) -> assert_eq(e.message, long)
+  }
+  assert_eq(text_said(big.decimal_text(2, "down")), "the number has 2147483647 bits before the point, more than the 64000000 allowed")
+  assert_eq(small.decimal_text(2, "up")?, "0.01")
+  assert_eq(big.to_float(), 1.0 / 0.0)
+  assert_eq(small.negate().to_float(), 0.0)
+}
+
+// ================================================================ to other types
+
+fn test_to_other_types() -> ! {
+  let x = bignum.big_float(-3.5, 53)?
+  assert_eq([x.floor()?.text(), x.ceil()?.text(), x.trunc()?.text(), x.round("half-even")?.text()], ["-4", "-3", "-3", "-4"])
+  assert_eq(bignum.big_float(12, 53)?.times_power_of_two(100)?.trunc()?, bignum.of(12).shift_left(100)?)
+  assert_eq([x.to_int(), bignum.big_float(-12, 53)?.to_int(), bignum.big_float(0, 53)?.to_int()], [none, -12, 0])
+  assert_eq(x.to_fraction()?.text(), "-7/2")
+  assert_eq(x.to_float(), -3.5)
+  let exact: Decimal = -3.50
+  assert_eq(x.to_decimal(2, "down")?, exact)
+  match x.to_decimal(40, "down") {
+    ok(_) -> panic("41 digits in a Decimal")
+    err(e) -> assert_eq(e.message, "a Decimal has at most 38 digits, and this number needs more with 40 places")
+  }
+
+  // On which side a Float is.
+  assert_eq("{bignum.of(9007199254740993).nearest_float().side}", "below")
+  assert_eq("{bignum.of(-9007199254740993).nearest_float().side}", "above")
+  assert_eq("{bignum.of(9007199254740995).nearest_float().side}", "above")
+  assert_eq("{bignum.of(5).nearest_float().side}", "exact")
+  assert_eq("{bignum.fraction(1, 3)?.nearest_float().side}", "below")
+  assert_eq("{bignum.fraction(-2, 3)?.nearest_float().side}", "above")
+  assert_eq("{bignum.of(10).power(400)?.nearest_float().side}", "above")
+  let tiny = bignum.fraction(1, bignum.of(10).power(400)?)?.nearest_float()
+  assert_eq("{tiny.value} {tiny.side}", "0.0 below")
+}
+
+fn test_texts() -> ! {
+  let x = bignum.big_float(299792458, 53)?
+  assert_eq(x.scientific_text(3, "half-up")?, "3.00e8")
+  assert_eq(x.scientific_text(1, "down")?, "2e8")
+  assert_eq(x.hex_text(), "0x1.1de784ap28")
+  assert_eq(x.negate().hex_text(), "-0x1.1de784ap28")
+  assert_eq(bignum.big_float(1, 53)?.hex_text(), "0x1p0")
+  assert_eq(bignum.big_float(0, 53)?.hex_text(), "0x0p0")
+  assert_eq(bignum.big_float(0, 53)?.scientific_text(3, "down")?, "0.00e0")
+  assert_eq(bignum.big_float(-0.001, 53)?.decimal_text(2, "half-up")?, "0.00")
+  assert_eq(bignum.big_float(-1234.5, 53)?.decimal_text(0, "up")?, "-1235")
+  assert_eq(text_said(x.scientific_text(0, "down")), "a number can't have 0 digits: from 1 to 1000000")
+  assert_eq(text_said(x.decimal_text(-1, "down")), "a number can't have -1 decimal places: from 0 to 1000000")
+
+  // One bit of precision, where the ends of a number are far apart.
+  for pair in ["1 1", "2 2", "4 4", "8 8", "16 2e1", "0.5 0.5", "0.25 0.2", "0.125 0.1"] {
+    let halves = pair.split(" ")
+    let one = bignum.parse_float(halves[0], 1)?
+    assert(bignum.parse_float(one.text(), 1)?.equals(one), pair)
+  }
+}

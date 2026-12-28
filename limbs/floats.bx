@@ -22,37 +22,54 @@ fn lowest(a: List[Int]) -> Int {
   number is a little above a, by less than 1: it only matters exactly between two.
 */
 fn nearest(a: List[Int], exponent: Int, more: Bool) -> Float {
+  nearest_with_side(a, exponent, more).value
+}
+
+// The same, and where it is next to the number: -1 when it's smaller, 0 when it's the same,
+// and 1 when it's bigger.
+type Near {
+  value: Float
+  side: Int
+}
+
+fn nearest_with_side(a: List[Int], exponent: Int, more: Bool) -> Near {
   let bits = bit_length(a)
   if bits == 0 {
-    return 0.0
+    return Near(0.0, 0)
   }
 
   // The highest bit counts 2^top. Below 2^-1022, a Float has fewer bits.
   let top = exponent + bits - 1
   if top > 1023 {
-    return 1.0 / 0.0
+    return Near(1.0 / 0.0, 1)
   }
   let keep = top >= -1022 ? 53 : 53 - (-1022 - top)
   if keep < 0 {
-    return 0.0
+    return Near(0.0, -1)
   }
 
   // What's cut is under a half, over it, or a half exactly.
   let cut = bits - keep
   var kept = 0
+  var side = more ? -1 : 0
   if cut <= 0 {
     kept = lowest(a) << -cut
   } else {
     kept = lowest(down(a, cut))
-    let is_half = trailing_zeros(a) == cut - 1 and not more
+    let zeros = trailing_zeros(a)
+    if zeros < cut {
+      side = -1
+    }
+    let is_half = zeros == cut - 1 and not more
     if (lowest(down(a, cut - 1)) & 1 == 1) and (not is_half or kept & 1 == 1) {
       kept += 1
+      side = 1
     }
   }
 
   // Rounding up to the next power of two carries into the exponent, as it should.
   let high = top >= -1022 ? (top + 1022) << 52 : 0
-  math.float_from_bits(high + kept)
+  Near(math.float_from_bits(high + kept), side)
 }
 
 // A Float that isn't NaN nor infinite, without its sign: [n, e] is n * 2^e.

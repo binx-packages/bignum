@@ -1,0 +1,289 @@
+/*
+  formats/format.bx: numbers laid out for people and tables: a width, a sign, groups of
+  digits, a prefix, zeros in front.
+*/
+
+import floats.big_float.{BigFloat}
+import floats.printing.{pointed, shortest}
+import fractions.fraction.{Fraction}
+import integers.big_int.{BigInt}
+import integers.limits.{MOST_PLACES}
+import integers.rounding.{Rounding}
+
+// What goes before a number that isn't below 0. One that is has a minus, always.
+enum Sign {
+  // Nothing: 5.
+  Minus = "minus"
+
+  // A plus: +5. 0 has it too.
+  Plus = "plus"
+
+  // A space, so that a column with and without a minus is straight.
+  Space = "space"
+}
+
+// Where the number goes in its width.
+enum Align {
+  Right = "right"
+  Left = "left"
+  Center = "center"
+
+  // On the right, with zeros between the sign and the digits: -0042.
+  Zeros = "zeros"
+}
+
+// How a BigFloat writes its size.
+enum Style {
+  // 1234.5
+  Plain = "plain"
+
+  // 1.2345e3
+  Scientific = "scientific"
+
+  // 0x1.34ap10
+  Hexadecimal = "hexadecimal"
+}
+
+/*
+  How a number is written. Say only what you change:
+  n.format(bignum.Format(group: ",", width: 12)).
+*/
+type Format {
+  // 1,234,567 with ",", and 1 234 567 with " ". Nothing without it.
+  group: String = ""
+  group_size: Int = 3
+
+  // The digits after the point. A Fraction needs it; a BigFloat without it writes as many
+  // as it takes to read it back; a whole number writes zeros.
+  places: Int? = none
+  rounding: Rounding = "half-up"
+  point: String = "."
+
+  sign: Sign = "minus"
+
+  // The fewest letters that the text has, and where the number goes in them.
+  width: Int = 0
+  align: Align = "right"
+
+  // The fewest digits before the point, with zeros in front.
+  least_digits: Int = 1
+
+  // For whole numbers: from 2 to 36.
+  base: Int = 10
+
+  // 0b before base 2, 0o before base 8, 0x before base 16.
+  prefix: Bool = false
+
+  // FF for ff, and 1E9 for 1e9.
+  capitals: Bool = false
+
+  // For a BigFloat.
+  style: Style = "plain"
+}
+
+extend BigInt {
+  // Laid out as you say: n.format(bignum.Format(group: ",")) is "1,234,567".
+  fn format(self, how: Format) -> String! {
+    check(how)
+    if how.style != "plain" {
+      return Invalid("a whole number has only the plain style: big_float(n, 200) has the others")
+    }
+    let places = how.places ?? 0
+    let tail = places == 0 ? "" : how.point + "0".repeat(places)
+    laid_out(self.negative, prefix_of(how), self.abs().text_base(how.base), tail, how)
+  }
+}
+
+extend Fraction {
+  // Its decimals, laid out as you say. Fails (Invalid) without `places`, because most
+  // fractions have decimals without end.
+  fn format(self, how: Format) -> String! {
+    check(how)
+    check_base_ten(how)
+    if how.style != "plain" {
+      return Invalid("a Fraction has only the plain style: big_float(f, 200) has the others")
+    }
+    match how.places {
+      some(places) -> decimals(self.times_ten(places, how.rounding), places, how)
+      none -> Invalid("a Fraction has decimals without end, mostly: say how many in `places`")
+    }
+  }
+}
+
+extend BigFloat {
+  // Laid out as you say. Without `places`, with the fewest digits that read back as the
+  // same number; with them, rounded once.
+  fn format(self, how: Format) -> String! {
+    check(how)
+    check_base_ten(how)
+    match how.style {
+      Plain -> plain(self, how)
+      Scientific -> scientific(self, how)
+      Hexadecimal -> hexadecimal(self, how)
+    }
+  }
+}
+
+// ================================================================ the styles
+
+private fn plain(x: BigFloat, how: Format) -> String! {
+  match how.places {
+    some(places) -> decimals(x.times_ten(places, how.rounding), places, how)
+    none -> in_full(x, how)
+  }
+}
+
+// Every digit that it takes to read the number back, without an exponent.
+private fn in_full(x: BigFloat, how: Format) -> String! {
+  let found = shortest(x)
+  if found.before > MOST_PLACES or found.before < -MOST_PLACES {
+    return Invalid("the number has more than {MOST_PLACES} zeros: the scientific style writes it")
+  }
+  let digits = found.digits
+  if found.before <= 0 {
+    return laid_out(x.negative, "", "0", "{how.point}{"0".repeat(-found.before)}{digits}", how)
+  }
+  let whole = digits.slice(0, digits.len() < found.before ? digits.len() : found.before).pad_right(found.before, "0")
+  let tail = digits.len() > found.before ? how.point + digits.slice(found.before, digits.len()) : ""
+  laid_out(x.negative, "", whole, tail, how)
+}
+
+private fn scientific(x: BigFloat, how: Format) -> String! {
+  let found = match how.places {
+    some(places) -> x.highest_digits(places + 1, how.rounding)
+    none -> shortest(x)
+  }
+  let digits = found.digits
+  let tail = digits.len() > 1 ? how.point + digits.slice(1, digits.len()) : ""
+  laid_out(x.negative, "", digits.slice(0, 1), "{tail}e{found.before - 1}", how)
+}
+
+private fn hexadecimal(x: BigFloat, how: Format) -> String! {
+  let found = match how.places {
+    some(places) -> x.with_rounding(how.rounding).with_precision(4 * places + 1)
+    none -> x
+  }
+  let parts = found.abs().hex_text().split("p")
+  let digits = parts[0].replace("0x", "").replace(".", "")
+  let rest = digits.slice(1, digits.len()).pad_right(how.places ?? 0, "0")
+  let tail = rest == "" ? "" : how.point + rest
+  laid_out(x.negative, "0x", digits.slice(0, 1), "{tail}p{parts[1]}", how)
+}
+
+// A number times 10^places, with its point.
+private fn decimals(n: BigInt, places: Int, how: Format) -> String! {
+  let text = pointed(n.abs(), places, ".")
+  let at = places == 0 ? text.len() : text.len() - places - 1
+  let tail = places == 0 ? "" : how.point + text.slice(at + 1, text.len())
+  laid_out(n.negative, "", text.slice(0, at), tail, how)
+}
+
+// ================================================================ the layout
+
+/*
+  The sign, the prefix, the digits before the point in groups, and the tail, in the width.
+  Zeros that fill the width go in groups too, so it can be one letter wider than asked: a
+  number doesn't start with a comma.
+*/
+private fn laid_out(negative: Bool, prefix: String, whole: String, tail: String, how: Format) -> String {
+  let sign = if negative {
+    "-"
+  } else {
+    match how.sign {
+      Minus -> ""
+      Plus -> "+"
+      Space -> " "
+    }
+  }
+  var digits = whole.pad_left(how.least_digits, "0")
+  if how.align == "zeros" {
+    let room = how.width - letters(sign + prefix + tail)
+    let group = letters(how.group)
+    var count = digits.len()
+    while count + (count - 1) / how.group_size * group < room {
+      count += 1
+    }
+    digits = digits.pad_left(count, "0")
+  }
+
+  let text = if how.capitals {
+    sign + prefix.upper() + grouped(digits.upper(), how) + tail.upper()
+  } else {
+    sign + prefix + grouped(digits, how) + tail
+  }
+  let missing = how.width - letters(text)
+  if missing <= 0 {
+    return text
+  }
+  match how.align {
+    Left -> text + " ".repeat(missing)
+    Center -> " ".repeat(missing / 2) + text + " ".repeat(missing - missing / 2)
+    _ -> " ".repeat(missing) + text
+  }
+}
+
+// The digits in groups, counted from the right.
+private fn grouped(digits: String, how: Format) -> String {
+  if how.group == "" {
+    return digits
+  }
+  var pieces: List[String] = []
+  var from = 0
+  var to = (digits.len() - 1) % how.group_size + 1
+  while from < digits.len() {
+    pieces.push(digits.slice(from, to))
+    from = to
+    to += how.group_size
+  }
+  pieces.join(how.group)
+}
+
+// How many letters a text has: "é" is one, in two bytes.
+private fn letters(text: String) -> Int {
+  var count = 0
+  for i in 0..text.len() {
+    if text.byte(i) & 0xC0 != 0x80 {
+      count += 1
+    }
+  }
+  count
+}
+
+// ================================================================ wrong settings
+
+private fn check(how: Format) -> ! {
+  if how.width < 0 or how.width > MOST_PLACES {
+    return Invalid("a width goes from 0 to {MOST_PLACES}, not {how.width}")
+  }
+  if how.least_digits < 0 or how.least_digits > MOST_PLACES {
+    return Invalid("the fewest digits go from 0 to {MOST_PLACES}, not {how.least_digits}")
+  }
+  if how.group_size < 1 {
+    return Invalid("a group has 1 digit or more, not {how.group_size}")
+  }
+  let places = how.places ?? 0
+  if places < 0 or places > MOST_PLACES {
+    return Invalid("a number can't have {places} decimal places: from 0 to {MOST_PLACES}")
+  }
+}
+
+private fn check_base_ten(how: Format) -> ! {
+  if how.base != 10 {
+    return Invalid("only whole numbers are written in base {how.base}: the hexadecimal style is for a BigFloat")
+  }
+  if how.prefix {
+    return Invalid("only whole numbers have a prefix")
+  }
+}
+
+private fn prefix_of(how: Format) -> String! {
+  if not how.prefix {
+    return ""
+  }
+  match how.base {
+    2 -> "0b"
+    8 -> "0o"
+    16 -> "0x"
+    _ -> Invalid("base {how.base} has no prefix: only 2, 8 and 16")
+  }
+}

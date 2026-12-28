@@ -3,6 +3,7 @@
 */
 
 import integers.big_int.{BigInt, of, signed}
+import integers.rounding.{Side, side_of}
 import limbs.adding as limbs
 import limbs.floats
 import limbs.reading
@@ -16,6 +17,12 @@ enum ByteOrder {
 
   // The lowest first: how Intel, AMD and ARM processors keep them.
   LittleEndian = "little"
+}
+
+// A Float that stands for a number, and where it is next to it.
+type NearestFloat {
+  value: Float
+  side: Side
 }
 
 extend BigInt {
@@ -46,6 +53,12 @@ extend BigInt {
     self.negative ? -size : size
   }
 
+  // The nearest Float, and on which side of this number it is: 2^53 + 1 becomes 2^53,
+  // which is "below".
+  fn nearest_float(self) -> NearestFloat {
+    near_float(self.negative, floats.nearest_with_side(self.limbs, 0, false))
+  }
+
   // Its size in bytes, without the sign and without zeros in front: 0 has none.
   fn to_bytes(self, order: ByteOrder) -> Bytes {
     bytes_of(self.limbs, (self.bit_length() + 7) / 8, order)
@@ -70,6 +83,11 @@ extend BigInt {
     let count = bits / 8 + 1
     bytes_of(limbs.subtract(shifting.up([1], 8 * count), self.limbs), count, order)
   }
+}
+
+// The answer of nearest_float, from what's known of the size.
+fn near_float(negative: Bool, size: floats.Near) -> NearestFloat {
+  NearestFloat(negative ? -size.value : size.value, side_of(size.side, negative))
 }
 
 private fn bytes_of(size: List[Int], count: Int, order: ByteOrder) -> Bytes {

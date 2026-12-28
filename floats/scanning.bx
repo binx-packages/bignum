@@ -1,0 +1,203 @@
+/*
+  floats/scanning.bx: a BigFloat from a text: "0.1", "-1.5e-3", "3p-4", or "1.8p3" in base 16.
+*/
+
+import floats.big_float.{BigFloat, MOST_EXPONENT, check_precision, in_range, out_of_range, settle}
+import floats.powers_of_ten.{five, highest, scaled}
+import integers.limits.{MOST_DIGITS}
+import integers.rounding.{Rounding}
+import integers.text.{start_of}
+import limbs.adding.{trimmed}
+import limbs.reading
+import limbs.shifting.{bit_length}
+
+/*
+  How bignum.big_float_with and bignum.parse_float_with make a BigFloat. The settings go in
+  one after the other: bignum.FloatSettings(precision: 200, rounding: "down").
+*/
+type FloatSettings {
+  // How many bits it keeps. 128 are 38 digits.
+  precision: Int = 128
+
+  // How it's rounded, and how what's calculated from it is.
+  rounding: Rounding = "half-even"
+
+  // For a text: 2, 8, 10 or 16.
+  base: Int = 10
+
+  // The longest text, in digits. A longer one fails before any work.
+  most_digits: Int = MOST_DIGITS
+
+  // 1_000.5 is 1000.5. An underscore goes between two digits.
+  underscores: Bool = false
+
+  // 0x1.8p3 is in base 16, 0o17 in base 8 and 0b1.1 in base 2, whatever `base` says.
+  prefixes: Bool = false
+}
+
+/*
+  A text on its way to a number: digits, as values from the highest, `after` of them after
+  the point, times 10^ten and 2^two.
+*/
+private type Read {
+  negative: Bool
+  base: Int
+  digits: List[Byte]
+  after: Int
+  ten: Int
+  two: Int
+}
+
+// The number that a text says, rounded once, to the settings.
+fn read_float(text: String, how: FloatSettings) -> BigFloat! {
+  check_precision(how.precision)
+  if how.base != 2 and how.base != 8 and how.base != 10 and how.base != 16 {
+    return Invalid("there's no base {how.base} for a BigFloat: 2, 8, 10 or 16")
+  }
+  let read = split(text, how)
+  let size = trimmed(reading.read(read.digits, read.base))
+  if size.len() == 0 {
+    return settle(false, [], 0, false, how.precision, how.rounding)
+  }
+
+  // An exponent that's far out is out whatever the digits are: there's no need to work.
+  let width = match read.base {
+    2 -> 1
+    8 -> 3
+    16 -> 4
+    _ -> 0
+  }
+  let two = read.two - width * read.after
+  let ten = read.base == 10 ? read.ten - read.after : 0
+  let far = two.to_float() + ten.to_float() * 3.3219280948873623 + bit_length(size).to_float()
+  if far.abs() > MOST_EXPONENT.to_float() + 1000.0 {
+    return out_of_range(far > 0.0)
+  }
+  in_range(rounded(read.negative, size, two, ten, how))
+}
+
+// size * 2^two * 10^ten, rounded to the settings.
+private fn rounded(negative: Bool, size: List[Int], two: Int, ten: Int, how: FloatSettings) -> BigFloat {
+  var bits = how.precision + 2
+  while true {
+    let by = five(ten < 0 ? -ten : ten, bit_length(size), bits)
+    let span = scaled(size, two, ten, by, bits)
+    let low = settle(negative, span.limbs, span.exponent, span.width > 0, how.precision, how.rounding)
+    if span.width <= 1 or low == settle(negative, highest(span), span.exponent, true, how.precision, how.rounding) {
+      return low
+    }
+    bits = 2 * bits
+  }
+}
+
+// ================================================================ the text
+
+private fn split(text: String, how: FloatSettings) -> Read! {
+  if text.len() > 2 * how.most_digits + 40 {
+    return Invalid("this number has {text.len()} characters, too many for the {how.most_digits} digits allowed")
+  }
+  var at = 0
+  var negative = false
+  if text.len() > 0 and (text.byte(0) == 43 or text.byte(0) == 45) {
+    negative = text.byte(0) == 45
+    at = 1
+  }
+
+  var base = how.base
+  if how.prefixes and text.len() >= at + 2 and text.byte(at) == 48 {
+    let named = match text.byte(at + 1) {
+      120, 88 -> 16
+      111, 79 -> 8
+      98, 66 -> 2
+      _ -> 0
+    }
+    if named > 0 {
+      base = named
+      at += 2
+    }
+  }
+
+  var digits: List[Byte] = []
+  var point = -1
+  var last_was_digit = false
+  while at < text.len() and not is_exponent(text.byte(at), base) {
+    let b = text.byte(at)
+    if b == 46 and point < 0 and (last_was_digit or digits.len() == 0) {
+      point = digits.len()
+      last_was_digit = false
+    } else if b == 95 and how.underscores and last_was_digit {
+      last_was_digit = false
+      if at + 1 == text.len() or text.byte(at + 1) == 46 or is_exponent(text.byte(at + 1), base) {
+        return not_a_number(text, base)
+      }
+    } else {
+      let d = value(b)
+      if d >= base {
+        return not_a_number(text, base)
+      }
+      digits.push(d)
+      last_was_digit = true
+    }
+    at += 1
+  }
+  if digits.len() == 0 {
+    return not_a_number(text, base)
+  }
+  if digits.len() > how.most_digits {
+    return Invalid("this number has {digits.len()} digits, more than the {how.most_digits} allowed")
+  }
+
+  var ten = 0
+  var two = 0
+  if at < text.len() {
+    let exponent = match exponent_of(text.slice(at + 1, text.len())) {
+      some(n) -> n
+      none -> return not_a_number(text, base)
+    }
+    if text.byte(at) == 112 or text.byte(at) == 80 {
+      two = exponent
+    } else {
+      ten = exponent
+    }
+  }
+  Read(negative, base, digits, point < 0 ? 0 : digits.len() - point, ten, two)
+}
+
+// e for base 10, and p for a power of two in any base.
+private fn is_exponent(b: Int, base: Int) -> Bool {
+  b == 112 or b == 80 or (base == 10 and (b == 101 or b == 69))
+}
+
+// The value of a digit, or 99.
+private fn value(b: Int) -> Int {
+  if b >= 48 and b <= 57 {
+    return b - 48
+  }
+  if b >= 97 and b <= 102 {
+    return b - 87
+  }
+  b >= 65 and b <= 70 ? b - 55 : 99
+}
+
+// Digits with a sign or not. More than 18 of them aren't an exponent.
+private fn exponent_of(text: String) -> Int? {
+  let signed = text.starts_with("-") or text.starts_with("+")
+  let digits = signed ? text.slice(1, text.len()) : text
+  if digits.len() == 0 or digits.len() > 18 {
+    return none
+  }
+  var n = 0
+  for i in 0..digits.len() {
+    let d = value(digits.byte(i))
+    if d > 9 {
+      return none
+    }
+    n = 10 * n + d
+  }
+  text.starts_with("-") ? -n : n
+}
+
+private fn not_a_number(text: String, base: Int) -> Read! {
+  let start = text.len() <= 40 ? text : "{start_of(text, 40)}..."
+  Invalid("\"{start}\" isn't a number in base {base}, with a point or not")
+}

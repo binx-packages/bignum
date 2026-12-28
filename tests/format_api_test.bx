@@ -1,0 +1,82 @@
+/*
+  tests/format_api_test.bx: the settings of Format that Python has no name for, and what
+  each wrong one says.
+*/
+
+import bignum.{Format}
+import tests.tools.vectors.{is_invalid}
+
+private fn said(result: String!) -> String {
+  match result {
+    ok(text) -> text
+    err(e) -> is_invalid(e) ? e.message : "another kind: {e.message}"
+  }
+}
+
+fn test_whole_numbers() -> ! {
+  let n = bignum.of(-1234567)
+  assert_eq(n.format(Format())?, "-1234567")
+  assert_eq(n.format(Format(group: " "))?, "-1 234 567")
+  assert_eq(n.format(Format(group: ",", places: 2))?, "-1,234,567.00")
+  assert_eq(n.format(Format(group: " ", places: 2, point: ","))?, "-1 234 567,00")
+  assert_eq(n.format(Format(least_digits: 9))?, "-001234567")
+  assert_eq(n.format(Format(least_digits: 9, group: ","))?, "-001,234,567")
+  assert_eq(n.format(Format(group: "'", group_size: 2))?, "-1'23'45'67")
+  assert_eq(bignum.ZERO.format(Format(sign: "plus"))?, "+0")
+  assert_eq(bignum.ZERO.format(Format(least_digits: 0, group: ","))?, "0")
+  assert_eq(bignum.of(255).format(Format(base: 16, prefix: true, capitals: true, least_digits: 4))?, "0X00FF")
+  assert_eq(bignum.of(35).format(Format(base: 36))?, "z")
+
+  // Width counts letters: a narrow no-break space is one, in three bytes.
+  assert_eq(n.format(Format(group: " ", width: 12))?, "  -1 234 567")
+  assert_eq(n.format(Format(width: 12, align: "center"))?, "  -1234567  ")
+  assert_eq(n.format(Format(width: 3))?, "-1234567")
+}
+
+fn test_fractions() -> ! {
+  let f = bignum.fraction(-10000, 3)?
+  assert_eq(f.format(Format(places: 2, group: ","))?, "-3,333.33")
+  assert_eq(f.format(Format(places: 0, rounding: "up"))?, "-3334")
+  assert_eq(said(f.format(Format())), "a Fraction has decimals without end, mostly: say how many in `places`")
+  assert_eq(said(f.format(Format(places: 2, style: "scientific"))), "a Fraction has only the plain style: big_float(f, 200) has the others")
+}
+
+fn test_big_floats() -> ! {
+  let x = bignum.big_float(-1234567.25, 53)?
+  assert_eq(x.format(Format())?, "-1234567.25")
+  assert_eq(x.format(Format(group: ",", places: 1))?, "-1,234,567.3")
+  assert_eq(x.format(Format(style: "scientific"))?, "-1.23456725e6")
+  assert_eq(x.format(Format(style: "scientific", places: 2, capitals: true, width: 10))?, "   -1.23E6")
+  assert_eq(x.format(Format(style: "scientific", places: 0))?, "-1e6")
+  assert_eq(x.format(Format(style: "hexadecimal"))?, "-0x1.2d6874p20")
+  assert_eq(x.format(Format(style: "hexadecimal", places: 2))?, "-0x1.2dp20")
+  assert_eq(x.format(Format(style: "hexadecimal", places: 8, capitals: true))?, "-0X1.2D687400P20")
+  assert_eq(bignum.big_float(1.5, 53)?.format(Format(style: "hexadecimal", places: 0))?, "0x1p1")
+
+  assert_eq(bignum.big_float(0.05, 53)?.format(Format(point: ","))?, "0,05")
+  assert_eq(bignum.big_float(1200, 53)?.format(Format(group: " "))?, "1 200")
+  let zero = bignum.big_float(0, 53)?
+  assert_eq([zero.format(Format())?, zero.format(Format(places: 2))?], ["0", "0.00"])
+  assert_eq([zero.format(Format(style: "scientific", places: 1))?, zero.format(Format(style: "scientific"))?], ["0.0e0", "0e0"])
+  assert_eq([zero.format(Format(style: "hexadecimal", places: 1))?, zero.format(Format(style: "hexadecimal"))?], ["0x0.0p0", "0x0p0"])
+
+  let far = bignum.big_float(1, 53)?.times_power_of_two(1000000000)?
+  let long = "the number has more than 1000000 zeros: the scientific style writes it"
+  assert_eq(said(far.format(Format())), long)
+  assert_eq(said(bignum.big_float(1, 53)?.divide(far)?.format(Format())), long)
+}
+
+fn test_wrong_settings() -> ! {
+  let n = bignum.of(5)
+  assert_eq(said(n.format(Format(width: -1))), "a width goes from 0 to 1000000, not -1")
+  assert_eq(said(n.format(Format(width: 1000001))), "a width goes from 0 to 1000000, not 1000001")
+  assert_eq(said(n.format(Format(least_digits: -1))), "the fewest digits go from 0 to 1000000, not -1")
+  assert_eq(said(n.format(Format(group_size: 0))), "a group has 1 digit or more, not 0")
+  assert_eq(said(n.format(Format(places: -1))), "a number can't have -1 decimal places: from 0 to 1000000")
+  assert_eq(said(n.format(Format(base: 10, prefix: true))), "base 10 has no prefix: only 2, 8 and 16")
+  assert_eq(said(n.format(Format(base: 37))), "there's no base 37 for text: it goes from 2 to 36")
+  assert_eq(said(n.format(Format(style: "scientific"))), "a whole number has only the plain style: big_float(n, 200) has the others")
+  let half = bignum.big_float(0.5, 53)?
+  assert_eq(said(half.format(Format(base: 16))), "only whole numbers are written in base 16: the hexadecimal style is for a BigFloat")
+  assert_eq(said(half.format(Format(prefix: true))), "only whole numbers have a prefix")
+}

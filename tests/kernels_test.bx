@@ -68,6 +68,23 @@ fn test_a_long_gap() -> ! {
   assert_eq(n.next_prime(), n.add(1590))
 }
 
+/*
+  272104041512242479 * 10^200 is 177741104987115760 * 2^665, less 2^-66 of the last unit: a
+  continued fraction found it. Between them the cut power of ten can't tell, so it takes
+  the second round, with more bits.
+*/
+fn test_a_number_next_to_another() -> ! {
+  let low = bignum.FloatSettings(precision: 58, rounding: "down")
+  let down = bignum.parse_float_with("272104041512242479e200", low)?
+  assert_eq(down.times_power_of_two(-665)?.trunc()?.text(), "177741104987115759")
+  let near = bignum.parse_float("272104041512242479e200", 58)?
+  assert_eq(near.times_power_of_two(-665)?.trunc()?.text(), "177741104987115760")
+
+  let x = bignum.big_float(272104041512242479, 58)?.times_power_of_two(-665)?
+  assert_eq(x.times_ten(200, "down")?.text(), "177741104987115759")
+  assert_eq(x.times_ten(200, "up")?.text(), "177741104987115760")
+}
+
 fn test_tools() {
   match fs.read("tests/data/nothing-here") {
     ok(_) -> panic("there's such a file")

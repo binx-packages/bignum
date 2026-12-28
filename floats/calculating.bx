@@ -1,0 +1,115 @@
+/*
+  floats/calculating.bx: the arithmetic of a BigFloat. Every answer is the exact one,
+  rounded once.
+*/
+
+import floats.big_float.{BigFloat, Binary, Parts, compare_sizes, in_range, settle}
+import integers.rounding.{Rounding}
+import limbs.adding as limbs
+import limbs.dividing.{divide}
+import limbs.multiplying as products
+import limbs.roots.{square_root}
+import limbs.shifting.{bit_length, up}
+
+extend BigFloat {
+  fn add(self, other: Binary) -> BigFloat {
+    let b = other.parts()
+    sum(self.parts(), b, longer(self, b), self.rounding)
+  }
+
+  fn subtract(self, other: Binary) -> BigFloat {
+    let b = other.parts()
+    sum(self.parts(), Parts(not b.negative, b.limbs, b.exponent, b.precision), longer(self, b), self.rounding)
+  }
+
+  // Fails (Invalid) when the exponent of the answer is out of the range, as every function
+  // here that can take it far: a BigFloat has no infinity, and nothing becomes 0 by itself.
+  fn multiply(self, other: Binary) -> BigFloat! {
+    let b = other.parts()
+    let size = products.multiply(self.limbs, b.limbs)
+    in_range(settle(self.negative != b.negative, size, self.exponent + b.exponent, false, longer(self, b), self.rounding))
+  }
+
+  // The number multiplied by itself.
+  fn square(self) -> BigFloat! {
+    in_range(settle(false, products.square(self.limbs), 2 * self.exponent, false, self.precision, self.rounding))
+  }
+
+  // Fails (Invalid) when the divisor is 0 too.
+  fn divide(self, by: Binary) -> BigFloat! {
+    let b = by.parts()
+    if b.limbs.len() == 0 {
+      return Invalid("a number can't be divided by zero")
+    }
+    in_range(quotient(self.parts(), b, longer(self, b), self.rounding))
+  }
+
+  // The square root. Fails (Invalid) below 0.
+  fn sqrt(self) -> BigFloat! {
+    if self.negative {
+      return Invalid("a number below 0 has no square root")
+    }
+    if self.is_zero() {
+      return self.with_rounding(self.rounding)
+    }
+
+    // Moved up until the root has two bits more than it keeps, by a count that leaves the
+    // exponent even: then the root of 2^exponent is whole.
+    let missing = 2 * self.precision + 4 - bit_length(self.limbs)
+    let least = missing > 0 ? missing : 0
+    let shift = (self.exponent - least) & 1 == 0 ? least : least + 1
+    let size = up(self.limbs, shift)
+    let root = square_root(size)
+    settle(false, root, (self.exponent - shift) / 2, products.square(root) != size, self.precision, self.rounding)
+  }
+}
+
+// The bits of an answer: those of the number that has more.
+private fn longer(a: BigFloat, b: Parts) -> Int {
+  a.precision > b.precision ? a.precision : b.precision
+}
+
+/*
+  a / b, for a b that isn't 0. The size of a goes up until the quotient has two bits more
+  than it keeps; what the division leaves says if there's more under them.
+*/
+fn quotient(a: Parts, b: Parts, precision: Int, rounding: Rounding) -> BigFloat {
+  let missing = precision + 2 - bit_length(a.limbs) + bit_length(b.limbs)
+  let shift = missing > 0 and a.limbs.len() > 0 ? missing : 0
+  let found = divide(up(a.limbs, shift), b.limbs)
+  settle(a.negative != b.negative, found.quotient, a.exponent - b.exponent - shift, found.remainder.len() > 0, precision, rounding)
+}
+
+private fn sum(a: Parts, b: Parts, precision: Int, rounding: Rounding) -> BigFloat {
+  if a.limbs.len() == 0 {
+    return settle(b.negative, b.limbs, b.exponent, false, precision, rounding)
+  }
+  if b.limbs.len() == 0 {
+    return settle(a.negative, a.limbs, a.exponent, false, precision, rounding)
+  }
+  let order = compare_sizes(a, b)
+  if order == 0 and a.negative != b.negative {
+    return settle(false, [], 0, false, precision, rounding)
+  }
+  order >= 0 ? sum_of(a, b, precision, rounding) : sum_of(b, a, precision, rounding)
+}
+
+// a + b, when the size of a isn't smaller than that of b, and neither is 0.
+private fn sum_of(a: Parts, b: Parts, precision: Int, rounding: Rounding) -> BigFloat {
+  let high = a.exponent + bit_length(a.limbs)
+
+  // Three bits under what the answer keeps, or lower if a goes lower: a b that's all under
+  // there can only say on which side of a the answer is. So 2^1000000000 + 1 is one step,
+  // and not a number of a billion bits.
+  let far = high - precision - 3 < a.exponent ? high - precision - 3 : a.exponent
+  if b.exponent + bit_length(b.limbs) <= far {
+    let size = up(a.limbs, a.exponent - far)
+    let near = a.negative == b.negative ? size : limbs.subtract(size, [1])
+    return settle(a.negative, near, far, true, precision, rounding)
+  }
+
+  let low = a.exponent < b.exponent ? a.exponent : b.exponent
+  let x = up(a.limbs, a.exponent - low)
+  let y = up(b.limbs, b.exponent - low)
+  settle(a.negative, a.negative == b.negative ? limbs.add(x, y) : limbs.subtract(x, y), low, false, precision, rounding)
+}

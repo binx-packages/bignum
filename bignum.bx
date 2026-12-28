@@ -22,16 +22,21 @@
   Not for secret keys: the time an operation takes says something about its numbers.
 */
 
+export floats.big_float.{BigFloat, Binary, MOST_EXPONENT, Parts}
+export floats.conversions.{Real}
+export floats.scanning.{FloatSettings}
+export floats.printing.{Digits}
+export formats.format.{Align, Format, Sign, Style}
 export fractions.decimals.{fraction_from_float}
 export fractions.fraction.{Exact, Fraction}
 export integers.big_int.{BigInt, ONE, TEN, TWO, Whole, ZERO, of}
 export integers.common.{Shares}
-export integers.converting.{ByteOrder, from_bytes, from_decimal, from_float, from_signed_bytes}
+export integers.converting.{ByteOrder, from_bytes, from_decimal, from_float, from_signed_bytes, NearestFloat}
 export integers.counting.{binomial, factorial, multinomial, product, product_of_range, sum}
 export integers.dividing.{Divided}
 export integers.limits.{MOST_BITS, MOST_DIGITS, MOST_PLACES}
 export integers.random.{random_below, random_between, random_bits, random_prime}
-export integers.rounding.{Rounding}
+export integers.rounding.{Rounding, Side}
 export integers.text.{Reading, from_digits}
 
 import fractions.{parsing}
@@ -70,4 +75,27 @@ fn parse_fraction(number: String) -> Fraction! {
 // The same with settings; the base is always 10.
 fn parse_fraction_with(number: String, how: Reading) -> Fraction! {
   parsing.read_fraction(number, how)
+}
+
+// ================================================================ numbers in base 2
+
+// An Int, a Float, a Decimal, a BigInt, a Fraction or a BigFloat as a BigFloat of this
+// many bits, the nearest one: big_float(2, 200). Fails (Invalid) for NaN and infinities.
+fn big_float(x: Real, precision: Int) -> BigFloat! {
+  x.to_big_float(FloatSettings(precision: precision))
+}
+
+// The same with settings: big_float_with(2, bignum.FloatSettings(rounding: "down")).
+fn big_float_with(x: Real, how: FloatSettings) -> BigFloat! {
+  x.to_big_float(how)
+}
+
+// The BigFloat of this many bits that's nearest to what a text says: "0.1", "-1.5e-3".
+fn parse_float(number: String, precision: Int) -> BigFloat! {
+  scanning.read_float(number, FloatSettings(precision: precision))
+}
+
+// The same with settings: another way to round, another base, underscores, 0x.
+fn parse_float_with(number: String, how: FloatSettings) -> BigFloat! {
+  scanning.read_float(number, how)
 }

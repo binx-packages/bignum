@@ -6,6 +6,7 @@
   and multiplying. The rest is beside it, by topic.
 */
 
+import formats.format
 import integers.{bits, common, converting, dividing, powers, primes, text}
 import limbs.adding as limbs
 import limbs.multiplying as products

@@ -1,0 +1,89 @@
+/*
+  tests/go_floats_test.bx: BigFloat, against Go's big.Float (tools/go/main.go).
+*/
+
+import bignum.{BigFloat}
+import tests.tools.vectors.{bits_of, cases, float_bits}
+
+fn test_go() -> ! {
+  for c in cases("go_floats")? {
+    match c.name {
+      "calculate" -> {
+        let rounding = c.rounding(4)?
+        let a = c.float(0, c.count(1), rounding)?
+        let b = c.float(2, c.count(3), rounding)?
+        let answers = [a.add(b), a.subtract(b), a.multiply(b)?, a.divide(b)?]
+        for i in 0..4 {
+          c.expect(2 * i, bits_of(answers[i])?)
+          c.expect(2 * i + 1, "{answers[i].side}")
+        }
+        c.expect(8, "{a.compare(b)}")
+      }
+
+      "sqrt" -> c.expect(0, bits_of(c.float(0, c.count(1), "half-even")?.sqrt()?)?)
+
+      "text" -> {
+        let a = c.float(0, c.count(1), "half-even")?
+        let digits = c.count(2)
+        let places = c.count(3)
+        let short = in_go(shortest_with_exponent(a)?)
+        if short != c.answers[0] {
+          // Above a power of two the numbers are twice as far as under it. Go takes the
+          // same step on both sides, so its text can read back as the number before.
+          assert_eq(a.least_precision(), 1)
+          assert(not bignum.parse_float(c.answers[0], a.precision)?.equals(a))
+        }
+        c.expect(1, in_go(a.hex_text()))
+        c.expect(2, in_go(a.scientific_text(digits, "half-even")?))
+        if c.answers[3] != "-" {
+          c.expect(3, a.abs().decimal_text(places, "half-even")?)
+        }
+        assert_eq(bits_of(bignum.parse_float(a.text(), a.precision)?)?, c.given[0])
+        let how = bignum.FloatSettings(precision: a.precision, prefixes: true)
+        assert_eq(bits_of(bignum.parse_float_with(a.hex_text(), how)?)?, c.given[0])
+      }
+
+      "float" -> {
+        let found = c.float(0, c.count(1), "half-even")?.nearest_float()
+        c.expect(0, float_bits(found.value)?)
+        c.expect(1, "{found.side}")
+      }
+
+      _ -> {
+        let how = bignum.FloatSettings(precision: c.count(1), rounding: c.rounding(2)?)
+        let found = bignum.parse_float_with(c.given[0], how)?
+        c.expect(0, bits_of(found)?)
+        c.expect(1, "{found.side}")
+      }
+    }
+  }
+}
+
+// text(), with its exponent when it has none: as many digits as it has.
+private fn shortest_with_exponent(a: BigFloat) -> String! {
+  let text = a.text()
+  if text.contains("e") {
+    return text
+  }
+  let digits = text.replace(".", "").replace("-", "")
+  var from = 0
+  while digits.byte(from) == 48 {
+    from += 1
+  }
+  var to = digits.len()
+  while digits.byte(to - 1) == 48 {
+    to -= 1
+  }
+  let point = text.replace("-", "").find(".") ?? digits.len()
+  let rest = digits.slice(from + 1, to)
+  "{a.is_negative() ? "-" : ""}{digits.slice(from, from + 1)}{rest == "" ? "" : "."}{rest}e{point - from - 1}"
+}
+
+// Go writes a sign and two digits in an exponent: e+05.
+private fn in_go(text: String) -> String {
+  let letter = text.contains("p") ? "p" : "e"
+  let parts = text.split(letter)
+  let negative = parts[1].starts_with("-")
+  let digits = parts[1].replace("-", "").pad_left(2, "0")
+  "{parts[0]}{letter}{negative ? "-" : "+"}{digits}"
+}

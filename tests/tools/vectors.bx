@@ -32,6 +32,19 @@ type Case {
     bignum.fraction(bignum.parse_base(parts[0], 16)?, bignum.parse_base(parts[1], 16)?)
   }
 
+  // A BigFloat, "bits p exponent" in base 16 and 10, with a precision that holds it.
+  fn float(self, i: Int, precision: Int, rounding: bignum.Rounding) -> bignum.BigFloat! {
+    let parts = self.given[i].split("p")
+    let how = bignum.FloatSettings(precision: precision, rounding: rounding)
+    let size = bignum.big_float_with(bignum.parse_base(parts[0], 16)?, how)?
+    assert(size.is_exact())
+    size.times_power_of_two(parts[1].to_int() ?? 0)
+  }
+
+  fn rounding(self, i: Int) -> bignum.Rounding! {
+    bignum.Rounding.from(self.given[i])
+  }
+
   // Stops the test when an answer isn't Python's, and shows the case.
   fn expect(self, i: Int, found: String) {
     let python = self.answers[i]
@@ -49,6 +62,16 @@ fn hex(n: bignum.BigInt) -> String! {
 
 fn slashed(f: bignum.Fraction) -> String! {
   "{hex(f.numerator)?}/{hex(f.denominator)?}"
+}
+
+// A BigFloat as its bits in base 16, without zeros at the end, and the exponent of the lowest.
+fn bits_of(x: bignum.BigFloat) -> String! {
+  if x.is_zero() {
+    return "0p0"
+  }
+  let least = x.least_precision()
+  let size = x.abs().times_power_of_two(least - x.size_exponent())?.trunc()?
+  "{x.is_negative() ? "-" : ""}{hex(size)?}p{x.size_exponent() - least}"
 }
 
 // The 64 bits of a Float, in base 16 and without a sign.

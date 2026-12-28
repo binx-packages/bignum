@@ -1,0 +1,237 @@
+/*
+  floats/printing.bx: a BigFloat as text.
+*/
+
+import floats.big_float.{BigFloat}
+import floats.powers_of_ten.{Span, five, highest, scaled}
+import integers.big_int.{BigInt, signed}
+import integers.limits.{MOST_BITS, MOST_PLACES}
+import integers.rounding.{Rounding, Steps, steps}
+import limbs.adding.{add, subtract}
+import limbs.cutting.{cut}
+import limbs.shifting.{bit, bit_length, trailing_zeros, up}
+import limbs.writing
+import math
+
+// Sizes toward zero, away from it, and to the nearest.
+let FLOOR = Steps(0, 0, 0)
+let CEILING = Steps(1, 1, 1)
+let EVEN = Steps(0, 2, 1)
+
+/*
+  The digits of a number in base 10, from the highest, and where the point goes: after
+  `before` of them. 12.5 is "125" and 2, 0.05 is "5" and -1.
+*/
+type Digits {
+  digits: String
+  before: Int
+}
+
+extend BigFloat {
+  /*
+    The shortest text that reads back as this number at its precision (parse_float, which
+    rounds to the nearest): "0.1", "1234.5", "1.5e40". From 21 digits before the point, or
+    7 zeros after it, it has an exponent, as a Float has.
+  */
+  fn text(self) -> String {
+    let found = shortest(self)
+    if found.before > 21 or found.before < -5 {
+      return with_exponent(self.negative, found, ".")
+    }
+    let digits = found.digits
+    let count = digits.len()
+    let sign = self.negative ? "-" : ""
+    if found.before <= 0 {
+      return "{sign}0.{"0".repeat(-found.before)}{digits}"
+    }
+    if count <= found.before {
+      return sign + digits.pad_right(found.before, "0")
+    }
+    "{sign}{digits.slice(0, found.before)}.{digits.slice(found.before, count)}"
+  }
+
+  /*
+    With this many digits after the point, rounding as you say: decimal_text(2, "half-up").
+    It's rounded once, from the number itself. Fails (Invalid) for places below 0 or over
+    MOST_PLACES, and for a number with more than MOST_BITS bits before the point.
+  */
+  fn decimal_text(self, places: Int, rounding: Rounding) -> String! {
+    let found = self.times_ten(places, rounding)
+    pointed(found, places, ".")
+  }
+
+  // The number times 10^places as a whole number: the digits of decimal_text.
+  fn times_ten(self, places: Int, rounding: Rounding) -> BigInt! {
+    if places < 0 or places > MOST_PLACES {
+      return Invalid("a number can't have {places} decimal places: from 0 to {MOST_PLACES}")
+    }
+    if self.size_exponent() > MOST_BITS {
+      return Invalid("the number has {self.size_exponent()} bits before the point, more than the {MOST_BITS} allowed")
+    }
+    signed(self.negative, whole(self.limbs, self.exponent, places, steps(rounding, self.negative)))
+  }
+
+  /*
+    With this many digits in all, from 1 up, and an exponent: scientific_text(3, "half-up")
+    of 299792458 is "3.00e8". Fails (Invalid) for digits below 1 or over MOST_PLACES.
+  */
+  fn scientific_text(self, digits: Int, rounding: Rounding) -> String! {
+    with_exponent(self.negative, self.highest_digits(digits, rounding), ".")
+  }
+
+  // The highest digits, rounded: what scientific_text writes.
+  fn highest_digits(self, digits: Int, rounding: Rounding) -> Digits! {
+    if digits < 1 or digits > MOST_PLACES {
+      return Invalid("a number can't have {digits} digits: from 1 to {MOST_PLACES}")
+    }
+    if self.is_zero() {
+      return Digits("0".repeat(digits), 1)
+    }
+    first_digits(self.limbs, self.exponent, digits, steps(rounding, self.negative))
+  }
+
+  /*
+    In base 16, exactly: "0x1.8p3" is 1.5 * 2^3. What C, Go and Python write for a Float
+    too, and the shortest way to keep all the bits.
+  */
+  fn hex_text(self) -> String {
+    let sign = self.negative ? "-" : ""
+    if self.is_zero() {
+      return "0x0p0"
+    }
+
+    // One bit before the point, and four for each digit after it.
+    let after = bit_length(self.limbs) - 1
+    let digits = writing.write(up(self.limbs, (4 - after % 4) % 4), 16)
+    let rest = without_zeros(digits.slice(1, digits.len()))
+    "{sign}0x1{rest == "" ? "" : "."}{rest}p{self.size_exponent() - 1}"
+  }
+}
+
+// A whole number with a point before its last digits.
+fn pointed(n: BigInt, places: Int, point: String) -> String {
+  let digits = n.abs().text().pad_left(places + 1, "0")
+  let sign = n.is_negative() ? "-" : ""
+  if places == 0 {
+    return sign + digits
+  }
+  let at = digits.len() - places
+  "{sign}{digits.slice(0, at)}{point}{digits.slice(at, digits.len())}"
+}
+
+fn with_exponent(negative: Bool, found: Digits, point: String) -> String {
+  let digits = found.digits
+  let sign = negative ? "-" : ""
+  "{sign}{digits.slice(0, 1)}{digits.len() > 1 ? point : ""}{digits.slice(1, digits.len())}e{found.before - 1}"
+}
+
+fn without_zeros(digits: String) -> String {
+  var end = digits.len()
+  while end > 0 and digits.byte(end - 1) == 48 {
+    end -= 1
+  }
+  digits.slice(0, end)
+}
+
+// ================================================================ the digits
+
+// size * 2^two * 10^ten as a whole number, rounded.
+private fn whole(size: List[Int], two: Int, ten: Int, rule: Steps) -> List[Int] {
+  // The bits of the answer, and a few more. 10^ten has 3.32 * ten bits: near enough isn't,
+  // for a `ten` of hundreds of millions.
+  let bits = bit_length(size)
+  let long = bits + two + ((ten.to_float() * 3.3219280948873623).floor().to_int() ?? 0) + 8
+  var wanted = long > 0 ? long : 0
+  while true {
+    let by = five(ten < 0 ? -ten : ten, bits, wanted)
+    let span = scaled(size, two, ten, by, wanted)
+    let low = rounded(span, span.limbs, rule)
+    if span.width <= 1 or low == rounded(span, highest(span), rule) {
+      return low
+    }
+    wanted = 2 * wanted + 64
+  }
+}
+
+// One end of a span as a whole number, rounded. When the span has no bits under the point,
+// it's too wide: the two ends give different numbers.
+private fn rounded(span: Span, end: List[Int], rule: Steps) -> List[Int] {
+  if span.exponent >= 0 {
+    return up(end, span.exponent)
+  }
+  cut(end, -span.exponent, span.width > 0, rule.less, rule.half, rule.over).limbs
+}
+
+/*
+  The first digits of a number that isn't 0, rounded. How many digits it has before the
+  point comes from its logarithm, never one too many; when that's one too few, the answer
+  has a digit more than it should, and it's worked out once more.
+*/
+private fn first_digits(size: List[Int], two: Int, digits: Int, rule: Steps) -> Digits {
+  var before = digits_before(size, two)
+  while true {
+    let text = writing.write(whole(size, two, digits - before, rule), 10)
+    if text.len() == digits {
+      return Digits(text, before)
+    }
+    before += 1
+  }
+}
+
+// How many digits size * 2^two has before the point (below 0, the zeros after it), or a
+// few fewer: never more.
+private fn digits_before(size: List[Int], two: Int) -> Int {
+  let n = size.len()
+  let high = size[n - 1].to_float() + (n > 1 ? size[n - 2].to_float() * 2.220446049250313e-16 : 0.0)
+  let log = math.log2(high) + (52 * (n - 1) + two).to_float()
+  ((log * 0.3010299956639812 - 0.000001).floor().to_int() ?? 0) + 1
+}
+
+/*
+  The fewest digits that are nearer to this number than to any other of its precision, and
+  of those the nearest. The numbers that read back as x go from half a step under it to
+  half a step over, and both ends do too when its last bit is 0 (they round to even).
+*/
+fn shortest(x: BigFloat) -> Digits {
+  if x.is_zero() {
+    return Digits("0", 1)
+  }
+
+  // Its size with all its bits and two more, so that half a step is a whole number.
+  let bits = bit_length(x.limbs)
+  let missing = x.precision - bits + 2
+  let size = up(x.limbs, missing)
+  let two = x.exponent - missing
+  let both_ends = not bit(size, 2)
+
+  // Under a power of two, the numbers are twice as near.
+  let is_power = trailing_zeros(x.limbs) == bits - 1
+  let under = subtract(size, is_power ? [1] : [2])
+  let over = add(size, [2])
+
+  // The ends as whole numbers, with four digits more than any number of this precision
+  // needs: so they have some room between them.
+  let ten = x.precision * 30103 / 100000 + 4 - digits_before(size, two)
+  let low = whole(under, two, ten, both_ends ? CEILING : FLOOR)
+  let high = whole(over, two, ten, both_ends ? FLOOR : CEILING)
+  let last = writing.write(both_ends ? high : subtract(high, [1]), 10)
+  let first = writing.write(both_ends ? low : add(low, [1]), 10).pad_left(last.len(), "0")
+
+  // The digits up to the first that's different, that one too, and zeros: that's between
+  // the ends. When the low end has only zeros from there, one digit less is.
+  var count = 0
+  while count < last.len() and first.byte(count) == last.byte(count) {
+    count += 1
+  }
+  let kept = without_zeros(first)
+  count = kept.len() <= count ? kept.len() : count + 1
+
+  // The nearest with so many digits. It's never over the high end: the one under it would
+  // be as far or further, so out too. Under the low end it can be, after a power of two,
+  // where that end is nearer: then the next one up is the answer.
+  let near = first_digits(x.limbs, x.exponent, count, EVEN)
+  let zeros = "0".repeat(last.len() - ten - near.before)
+  let is_under = (zeros + near.digits).pad_right(first.len(), "0") < first
+  let found = is_under ? first_digits(x.limbs, x.exponent, count, CEILING) : near
+  Digits(without_zeros(found.digits), found.before)
+}

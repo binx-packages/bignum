@@ -1,0 +1,33 @@
+/*
+  tests/formats_test.bx: numbers laid out, against Python's format.
+*/
+
+import bignum
+import tests.tools.vectors.{cases}
+
+fn test_formats() -> ! {
+  for c in cases("formats")? {
+    let align: bignum.Align = bignum.Align.from(c.given[1])?
+    let sign: bignum.Sign = bignum.Sign.from(c.given[2])?
+    let named = c.given[4]
+    let group = named == "comma" ? "," : (named == "under" ? "_" : "")
+    let found = if c.name == "int" {
+      let base = c.given[5].replace("X", "")
+      let how = bignum.Format(
+        align: align,
+        sign: sign,
+        width: c.count(3),
+        group: group,
+        group_size: named == "under" ? 4 : 3,
+        base: base.to_int() ?? 0,
+        capitals: base != c.given[5],
+        prefix: c.given[6] == "true",
+      )
+      c.number(0)?.format(how)?
+    } else {
+      let how = bignum.Format(align: align, sign: sign, width: c.count(3), group: group, places: c.count(5), rounding: "half-even")
+      c.fraction(0)?.format(how)?
+    }
+    c.expect(0, found.replace(" ", "~"))
+  }
+}

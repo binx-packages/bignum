@@ -1,0 +1,132 @@
+/*
+  floats/conversions.bx: a BigFloat from the other types, and back.
+*/
+
+import floats.big_float.{BigFloat, Parts, check_precision, settle}
+import floats.calculating.{quotient}
+import floats.scanning.{FloatSettings}
+import fractions.fraction.{Fraction, reduced}
+import integers.big_int.{BigInt, ONE, ZERO, of, signed}
+import integers.converting.{NearestFloat, near_float}
+import integers.limits.{MOST_BITS, too_long}
+import integers.rounding.{Rounding, steps}
+import limbs.cutting.{cut}
+import limbs.floats
+import limbs.shifting.{up}
+
+// What can become a BigFloat: an Int, a Float, a Decimal, a BigInt, a Fraction, or another
+// BigFloat.
+interface Real {
+  fn to_big_float(self, how: FloatSettings) -> BigFloat!
+}
+
+extend Int implements Real {
+  fn to_big_float(self, how: FloatSettings) -> BigFloat! {
+    of(self).to_big_float(how)
+  }
+}
+
+extend BigInt implements Real {
+  fn to_big_float(self, how: FloatSettings) -> BigFloat! {
+    check_precision(how.precision)
+    settle(self.negative, self.limbs, 0, false, how.precision, how.rounding)
+  }
+}
+
+// A Float is exact from 53 bits on: 0.1 is 0.1000000000000000055511151231257827.
+extend Float implements Real {
+  fn to_big_float(self, how: FloatSettings) -> BigFloat! {
+    check_precision(how.precision)
+    if self.is_nan() or self.abs() > 1.7976931348623157e308 {
+      return Invalid("{self} isn't a number that a BigFloat can say")
+    }
+    let parts = floats.parts(self)
+    settle(self < 0.0, of(parts[0]).limbs, parts[1], false, how.precision, how.rounding)
+  }
+}
+
+extend Fraction implements Real {
+  fn to_big_float(self, how: FloatSettings) -> BigFloat! {
+    check_precision(how.precision)
+    let above = Parts(self.numerator.negative, self.numerator.limbs, 0, 0)
+    quotient(above, Parts(false, self.denominator.limbs, 0, 0), how.precision, how.rounding)
+  }
+}
+
+extend Decimal implements Real {
+  fn to_big_float(self, how: FloatSettings) -> BigFloat! {
+    self.fraction().to_big_float(how)
+  }
+}
+
+extend BigFloat implements Real {
+  fn to_big_float(self, how: FloatSettings) -> BigFloat! {
+    self.with_rounding(how.rounding).with_precision(how.precision)
+  }
+
+  // The whole number it becomes, rounding as you say. Fails (Invalid) when that has more
+  // than MOST_BITS bits.
+  fn round(self, rounding: Rounding) -> BigInt! {
+    if self.size_exponent() > MOST_BITS {
+      return too_long(MOST_BITS)
+    }
+    if self.exponent >= 0 {
+      return signed(self.negative, up(self.limbs, self.exponent))
+    }
+    let rule = steps(rounding, self.negative)
+    signed(self.negative, cut(self.limbs, -self.exponent, false, rule.less, rule.half, rule.over).limbs)
+  }
+
+  // The whole number below, or itself: -3.5 gives -4.
+  fn floor(self) -> BigInt! {
+    self.round("floor")
+  }
+
+  // The whole number above, or itself: -3.5 gives -3.
+  fn ceil(self) -> BigInt! {
+    self.round("ceiling")
+  }
+
+  // The whole number toward zero: -3.5 gives -3.
+  fn trunc(self) -> BigInt! {
+    self.round("down")
+  }
+
+  // The number as an Int, or none when it isn't whole or doesn't fit.
+  fn to_int(self) -> Int? {
+    if self.size_exponent() > 64 or not self.is_whole() {
+      return none
+    }
+    (self.round("down") ?? ZERO).to_int()
+  }
+
+  // The nearest Float, and of two, the even one. inf or -inf when it's over the biggest.
+  fn to_float(self) -> Float {
+    self.nearest_float().value
+  }
+
+  // The nearest Float, and on which side of this number it is.
+  fn nearest_float(self) -> NearestFloat {
+    near_float(self.negative, floats.nearest_with_side(self.limbs, self.exponent, false))
+  }
+
+  // The same number as a fraction, exactly. Fails (Invalid) when it's so big, or so close
+  // to 0, that the fraction would have more than MOST_BITS bits.
+  fn to_fraction(self) -> Fraction! {
+    if self.size_exponent() > MOST_BITS or self.exponent < -MOST_BITS {
+      return too_long(MOST_BITS).fraction()
+    }
+    if self.exponent >= 0 {
+      return Fraction(signed(self.negative, up(self.limbs, self.exponent)), ONE)
+    }
+    reduced(signed(self.negative, self.limbs), ONE.shift_left(-self.exponent))
+  }
+
+  // As a Decimal with these places. Fails (Invalid) when it has more than 38 digits.
+  fn to_decimal(self, places: Int, rounding: Rounding) -> Decimal! {
+    match self.decimal_text(places, rounding).to_decimal() {
+      some(d) -> d
+      none -> Invalid("a Decimal has at most 38 digits, and this number needs more with {places} places")
+    }
+  }
+}

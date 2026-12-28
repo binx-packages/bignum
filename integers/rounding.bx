@@ -1,5 +1,6 @@
 /*
-  integers/rounding.bx: which whole number a division or a fraction becomes.
+  integers/rounding.bx: which number a division, a fraction or a BigFloat becomes, and on
+  which side of the exact one it is.
 */
 
 enum Rounding {
@@ -23,4 +24,46 @@ enum Rounding {
 
   // To the nearest, and 2.5 to 2, 3.5 to 4: what banks do.
   HalfEven = "half-even"
+}
+
+// Where an answer is, next to the exact number.
+enum Side {
+  // The answer is smaller than the exact number: closer to minus infinity.
+  Below = "below"
+
+  // The answer is the exact number.
+  Equal = "exact"
+
+  // The answer is bigger than the exact number.
+  Above = "above"
+}
+
+/*
+  How the sizes round (limbs/cutting.bx), once the sign is known: whether a size goes up
+  when it's cut under a half, at a half exactly, and over a half.
+*/
+type Steps {
+  less: Int
+  half: Int
+  over: Int
+}
+
+fn steps(rounding: Rounding, negative: Bool) -> Steps {
+  match rounding {
+    Down -> Steps(0, 0, 0)
+    Up -> Steps(1, 1, 1)
+    Floor -> negative ? Steps(1, 1, 1) : Steps(0, 0, 0)
+    Ceiling -> negative ? Steps(0, 0, 0) : Steps(1, 1, 1)
+    HalfUp -> Steps(0, 1, 1)
+    HalfDown -> Steps(0, 0, 1)
+    HalfEven -> Steps(0, 2, 1)
+  }
+}
+
+// The side of a size that moved: -1 down, 0 not at all, 1 up.
+fn side_of(moved: Int, negative: Bool) -> Side {
+  if moved == 0 {
+    return "exact"
+  }
+  (moved > 0) != negative ? "above" : "below"
 }

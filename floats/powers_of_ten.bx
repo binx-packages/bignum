@@ -1,0 +1,117 @@
+/*
+  floats/powers_of_ten.bx: size * 2^two * 10^ten, which is what stands between a BigFloat
+  and its digits, without the whole power when that's a long one: 1e600000000 has 2,000
+  million bits, and rounded to 200 it needs 300 of them.
+
+  A long power is cut to its highest bits as it's worked out, so the number isn't known
+  exactly but between two others. Whoever rounds it rounds both: when they give the same
+  answer, it's the right one. If not, once more with twice the bits. That ends, because a
+  number that's cut here is never exactly between two answers (see `is_short`).
+*/
+
+import limbs.adding.{add, subtract}
+import limbs.dividing.{divide}
+import limbs.multiplying.{multiply, power, square}
+import limbs.shifting.{bit_length, bits_of, down, up}
+
+/*
+  A number from limbs * 2^exponent to (limbs + width) * 2^exponent. With a width of 0 it's
+  the first of them; if not, it's between them and none of the two.
+*/
+type Span {
+  limbs: List[Int]
+  exponent: Int
+  width: Int
+}
+
+// 5^count as limbs * 2^exponent, or a little more when it isn't exact.
+type Five {
+  limbs: List[Int]
+  exponent: Int
+  exact: Bool
+}
+
+// How many bits more than those that are asked for are worked out, and how far off the
+// lowest of them can be.
+let SPARE = 64
+let OFF = 1_099_511_627_776
+
+/*
+  Is 5^count worked out whole? When it's as short as the numbers it goes with, and that's
+  when an answer could be exact, or half between two: size * 5^count has 2.32 * count bits
+  or more, and size / 5^count is only whole, or a half, when 5^count goes in size.
+*/
+private fn is_short(count: Int, size: Int, bits: Int) -> Bool {
+  count / 3 * 7 <= size + bits + SPARE
+}
+
+/*
+  5^count, for a size of `size` bits and an answer of `bits`.
+
+  Each time that it's cut to w bits it loses less than 2^(1 - w) of its value, and a square
+  doubles what was lost: after the count's 32 bits, less than count * 2^(2 - w), so
+  2^(34 - w).
+*/
+fn five(count: Int, size: Int, bits: Int) -> Five {
+  if is_short(count, size, bits) {
+    return Five(power([5], count), 0, true)
+  }
+  let most = bits + SPARE
+  var value = [1]
+  var exponent = 0
+  var i = bits_of(count) - 1
+  while i >= 0 {
+    value = square(value)
+    exponent = 2 * exponent
+    if (count >> i) & 1 == 1 {
+      value = multiply(value, [5])
+    }
+    let extra = bit_length(value) - most
+    if extra > 0 {
+      value = down(value, extra)
+      exponent += extra
+    }
+    i -= 1
+  }
+  Five(value, exponent, false)
+}
+
+// size * 2^two * 10^ten with `bits` right bits or more, where by is five(ten, ...), or
+// five(-ten, ...) when ten is below 0.
+fn scaled(size: List[Int], two: Int, ten: Int, by: Five, bits: Int) -> Span {
+  if size.len() == 0 {
+    return Span([], 0, 0)
+  }
+  let most = bits + SPARE
+  if ten >= 0 {
+    let product = multiply(size, by.limbs)
+    let exponent = two + ten + by.exponent
+    if by.exact {
+      return Span(product, exponent, 0)
+    }
+
+    // It has `most` bits or more, as the power has. The true one is 2^(35 - most) bigger at
+    // most, so it's within OFF of the cut one.
+    let extra = bit_length(product) - most
+    return Span(down(product, extra), exponent + extra, OFF)
+  }
+
+  let missing = most + 1 + bit_length(by.limbs) - bit_length(size)
+  let shift = missing > 0 ? missing : 0
+  let found = divide(up(size, shift), by.limbs)
+  let exponent = two + ten - by.exponent - shift
+  if by.exact {
+    return Span(found.quotient, exponent, found.remainder.len() == 0 ? 0 : 1)
+  }
+
+  // The true power is bigger, so the true quotient is smaller, by as little.
+  let extra = bit_length(found.quotient) - most
+  let near = down(found.quotient, extra)
+  Span(subtract(near, [OFF]), exponent + extra, 2 * OFF)
+}
+
+// The two ends of a span that isn't exact, each a little under a true number: rounded with
+// `more`, they say what the number between them can become.
+fn highest(span: Span) -> List[Int] {
+  span.width <= 1 ? span.limbs : add(span.limbs, [span.width - 1])
+}

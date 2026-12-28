@@ -8,6 +8,7 @@ compare with.
 One case a line: the operation, the numbers it takes, "=", and the answers. Numbers are in
 base 16 with a sign, but for the counts, which are in base 10.
 """
+import decimal
 import gzip
 import math
 import os
@@ -327,7 +328,118 @@ def fractions():
         yield ["read", text, "=", slashed(Fraction(text))]
 
 
-for name, cases in (("integers", integers), ("bits", bits), ("powers", powers), ("texts", texts), ("primes", primes), ("fractions", fractions)):
+def kept(f, bits, how):
+    """The fraction f rounded to so many bits, and its side."""
+    if f == 0:
+        return f, "exact"
+    size = abs(f)
+    exponent = size.numerator.bit_length() - size.denominator.bit_length() - bits
+    step = Fraction(2) ** exponent
+    if size / step >= 1 << bits:
+        step *= 2
+    n = rounded((f / step).numerator, (f / step).denominator, how)
+    found = n * step
+    return found, "exact" if found == f else "below" if found < f else "above"
+
+
+def in_bits(f):
+    """A fraction whose denominator is a power of two, as its bits, p and an exponent."""
+    if f == 0:
+        return "0p0"
+    zeros = (f.numerator & -f.numerator).bit_length() - 1
+    return h(f.numerator >> zeros) + "p" + str(zeros - (f.denominator.bit_length() - 1))
+
+
+def scientific(f, digits, how):
+    if f == 0:
+        return "0" + ("." + "0" * (digits - 1) if digits > 1 else "") + "e0"
+    ten = 0
+    while abs(f) >= Fraction(10) ** (ten + 1):
+        ten += 1
+    while abs(f) < Fraction(10) ** ten:
+        ten -= 1
+    n = f / Fraction(10) ** (ten - digits + 1)
+    n = rounded(n.numerator, n.denominator, how)
+    if abs(n) == 10**digits:
+        n, ten = n // 10, ten + 1
+    text = str(abs(n))
+    return ("-" if n < 0 else "") + text[0] + ("." + text[1:] if digits > 1 else "") + "e" + str(ten)
+
+
+def shortest(x):
+    """What repr says of a Float, always with an exponent."""
+    _, digits, exponent = decimal.Decimal(repr(x)).as_tuple()
+    text = "".join(map(str, digits))
+    ten, text = len(text) + exponent - 1, text.rstrip("0")
+    return ("-" if x < 0 else "") + text[0] + ("." + text[1:] if len(text) > 1 else "") + "e" + str(ten)
+
+
+def floats():
+    def one(bits):
+        n = number(random.randint(1, bits)) or 1
+        return Fraction(n * random.choice([1, -1])) * Fraction(2) ** random.choice([0, -bits, random.randint(-2 * bits, bits)])
+
+    for _ in range(700 * TIMES):
+        bits = random.choice([1, 2, 5, 24, 52, 53, 100, 104, 300])
+        a, how = kept(one(bits), bits, "down")[0], random.choice(ROUNDINGS)
+        n = random.choice([some(400), random.randint(-99, 99)]) or 1
+        out = []
+        for f in (a + n, a - n, a * n, a / n):
+            found, side = kept(f, bits, how)
+            out += [in_bits(found), side]
+        yield ["with_int", in_bits(a), str(bits), h(n), how, "="] + out + [str((a > n) - (a < n))]
+
+        f = Fraction(one(60).numerator, abs(one(bits).numerator))
+        found, side = kept(f, bits, how)
+        yield ["from_fraction", slashed(f), str(bits), how, "=", in_bits(found), side]
+
+        a = abs(a)
+        if random.random() < 0.3:
+            a = a * a
+        exponent = 4 * bits + 60
+        size = a * 4**exponent
+        root = math.isqrt(size.numerator // size.denominator)
+        exact = Fraction(root, 2**exponent)
+        if exact * exact != a:
+            exact += Fraction(1, 2 ** (exponent + 1))
+        found, side = kept(exact, bits, how)
+        yield ["sqrt", in_bits(a), str(4 * bits), str(bits), how, "=", in_bits(found), side]
+    for _ in range(400 * TIMES):
+        a, places, digits = one(random.choice([5, 53, 200])), random.randint(0, 12), random.randint(1, 12)
+        if random.random() < 0.3:
+            a = Fraction(2 * random.randint(-999, 999) + 1, 2 ** random.randint(1, 5))
+        for how in random.sample(ROUNDINGS, 3):
+            n = rounded(a.numerator * 10**places, a.denominator, how)
+            text = str(abs(n)).rjust(places + 1, "0")
+            text = ("-" if n < 0 else "") + (text[:-places] + "." + text[-places:] if places else text)
+            yield ["digits", in_bits(a), how, str(places), str(digits), "=", text, scientific(a, digits, how), h(rounded(a.numerator, a.denominator, how)), slashed(a)]
+        x = struct.unpack(">d", struct.pack(">Q", random.getrandbits(63)))[0]
+        if x and x - x == 0 and abs(x) > 2.3e-308:
+            yield ["shortest", float_bits(x), "=", shortest(x), h(Fraction(x).numerator) if x == int(x) else "-"]
+
+
+def formats():
+    for _ in range(900 * TIMES):
+        sign, align = random.choice("-+ "), random.choice(["<", ">", "^", "0"])
+        width, group = random.choice([0, random.randint(0, 45)]), random.choice(["", ","])
+        layout = ("" if align == "0" else align) + sign + "%s" + ("0" if align == "0" else "") + (str(width) if width else "") + group
+        words = {"<": "left", ">": "right", "^": "center", "0": "zeros"}[align], {"-": "minus", "+": "plus", " ": "space"}[sign], str(width), "comma" if group else "none"
+        n = some(120)
+        yield ["int", h(n), *words, "10", "false", "="] + [ascii_of(format(n, layout % ""))]
+        base, letter = random.choice([(2, "b"), (8, "o"), (16, "x"), (16, "X")])
+        prefix = random.choice(["", "#"])
+        under = "_" if group else ""
+        yield ["int", h(n), words[0], words[1], str(width), "under" if group else "none", str(base) + ("X" if letter == "X" else ""), "true" if prefix else "false", "=", ascii_of(format(n, (layout % prefix).rstrip(",") + under + letter))]
+        f, places = Fraction(some(100), 1 + abs(some(90))), random.randint(0, 9)
+        yield ["fraction", slashed(f), *words, str(places), "=", ascii_of(format(f, (layout % "").replace(sign, sign + "z", 1) + "." + str(places) + "f"))]
+
+
+def ascii_of(text):
+    """Spaces would cut the line."""
+    return text.replace(" ", "~")
+
+
+for name, cases in (("integers", integers), ("bits", bits), ("powers", powers), ("texts", texts), ("primes", primes), ("fractions", fractions), ("floats", floats), ("formats", formats)):
     lines = "".join(" ".join(case) + "\n" for case in cases())
     # No time in the header, so the same seed makes the same file.
     with open(os.path.join(FOLDER, name + ".txt.gz"), "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", filename="", mtime=0) as out:
