@@ -16,13 +16,13 @@ import time
 private fn best(name: String, f: fn() -> Int) {
   var calls = 1
   var least = 1.0e18
-  for turn in 0..12 {
+  for turn in 0..10 {
     let t = time.now_ms()
     for i in 0..calls {
       let _ = f()
     }
     let took = time.now_ms() - t
-    if took < 10 {
+    if took < 6 {
       calls = calls * 4
     } else {
       least = least.min(took.to_float() * 1000.0 / calls.to_float())
@@ -36,7 +36,7 @@ fn main() -> ! {
     let a = bignum.random_bits(52 * limbs).with_bit(52 * limbs - 1, true)?.limbs
     let b = bignum.random_bits(52 * limbs).with_bit(52 * limbs - 1, true)?.limbs
     print("{limbs} limbs, {52 * limbs} bits")
-    if limbs <= 112 {
+    if limbs <= 320 {
       best("rows", fn() => multiplying.rows(a, b).len())
       best("square, rows", fn() => multiplying.square_rows(a).len())
     }

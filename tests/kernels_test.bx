@@ -47,6 +47,38 @@ fn test_very_long_products() -> ! {
 }
 
 /*
+  On both sides of each size where the way changes, with limbs of ones, which make the
+  columns as heavy as they can be, and with limbs by chance. A product is checked by the
+  division, which takes another way, and both by what they leave of a number of one limb.
+*/
+fn test_sizes_where_the_way_changes() -> ! {
+  let by = 4503599627370449
+  for limbs in [3, 4, 5, 7, 31, 32, 33, 159, 161, 219, 221, 419, 421, 499, 501, 949, 951] {
+    let bits = 52 * limbs
+    let ones = bignum.ONE.shift_left(bits)?.subtract(1)
+    let some = bignum.random_bits(bits)?.with_bit(bits - 1, true)?.with_bit(0, true)?
+    for pair in [[ones, ones], [ones, some], [some, ones], [some, some.subtract(2)]] {
+      let a = pair[0]
+      let b = pair[1]
+      let product = a.multiply(b)
+      assert_eq(product.modulo(by)?, a.modulo(by)?.multiply(b.modulo(by)?).modulo(by)?)
+      assert_eq(a.square().modulo(by)?, a.modulo(by)?.square().modulo(by)?)
+      assert_eq(product.divide(b)?, a)
+
+      // The most that a division can leave.
+      let most = product.add(b.subtract(1))
+      assert_eq(most.divide(b)?, a)
+      assert_eq(most.modulo(b)?, b.subtract(1))
+
+      // Odd, so the powers are Montgomery's up to their limit.
+      assert_eq(a.power_mod(3, b)?, a.square().multiply(a).modulo(b)?)
+      assert_eq(b.subtract(1).power_mod(2, b)?, bignum.ONE)
+      assert_eq(product.gcd(b), b)
+    }
+  }
+}
+
+/*
   Each half of the test alone. 3825123056546413051 passes Miller-Rabin with the bases 2 to
   23, and not the Lucas half. A prime passes both, and a square has no P for the second.
 */

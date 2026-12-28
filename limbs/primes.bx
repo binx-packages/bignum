@@ -8,7 +8,7 @@
 import limbs.adding.{add, subtract}
 import limbs.common.{gcd_int}
 import limbs.dividing.{divide, divide_by_limb}
-import limbs.modulus.{Modulus, power_limb, times_limb}
+import limbs.modulus.{Modulus, power_limb, step, times_limb}
 import limbs.multiplying.{square}
 import limbs.roots.{square_root}
 import limbs.shifting.{bit, bit_length, down, trailing_zeros}
@@ -73,11 +73,12 @@ fn passes(m: Modulus, base: List[Int]) -> Bool {
   let less = subtract(m.value, [1])
   let r = trailing_zeros(less)
   var x = m.power(m.into(base), down(less, r))
-  if m.out(x) == [1] {
+  if m.same(x, m.into([1])) {
     return true
   }
+  let last = m.into(less)
   for i in 0..r {
-    if m.out(x) == less {
+    if m.same(x, last) {
       return true
     }
     x = m.squared(x)
@@ -126,23 +127,22 @@ fn passes_lucas(m: Modulus) -> Bool {
   let r = trailing_zeros(more)
   let d = down(more, r)
 
-  // V(k) and V(k + 1), from the highest bit of d to the lowest.
+  // V(k) and V(k + 1) in slots 0 and 1, from the highest bit of d to the lowest: one of
+  // them becomes V(2k + 1), which is their product less P, and the other its square less 2.
   let two = m.into([2])
   let first = m.into([p])
-  var v = two
-  var w = first
+  var steps: List[Int] = []
   var i = bit_length(d) - 1
   while i >= 0 {
-    let both = m.minus(m.times(v, w), first)
-    if bit(d, i) {
-      v = both
-      w = m.minus(m.squared(w), two)
-    } else {
-      w = both
-      v = m.minus(m.squared(v), two)
-    }
+    let squared = bit(d, i) ? 1 : 0
+    steps.push(step(1 - squared, 0, 1, 2))
+    steps.push(step(squared, squared, squared, 3))
     i -= 1
   }
+  steps.push(0)
+  let ends = m.follow([two, first, first, two], steps, [0, 1])
+  var v = ends[0]
+  let w = ends[1]
 
   let ended = m.out(v)
   if ended == [2] or ended == subtract(n, [2]) {
@@ -152,7 +152,7 @@ fn passes_lucas(m: Modulus) -> Bool {
     }
   }
   for k in 0..r {
-    if m.out(v).len() == 0 {
+    if m.same(v, []) {
       return true
     }
     v = m.minus(m.squared(v), two)
@@ -194,10 +194,10 @@ fn small_rests(n: List[Int]) -> List[Int] {
   out
 }
 
-// Does no small prime go in n + step? For an n above them all.
-fn may_be_prime(rests: List[Int], step: Int) -> Bool {
+// Does no small prime go in n + further? For an n above them all.
+fn may_be_prime(rests: List[Int], further: Int) -> Bool {
   for i in 0..rests.len() {
-    if (rests[i] + step) % SMALL[i] == 0 {
+    if (rests[i] + further) % SMALL[i] == 0 {
       return false
     }
   }

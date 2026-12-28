@@ -15,12 +15,11 @@ import limbs.adding.{add, joined, part, subtract, trimmed}
 import limbs.fourier.{MOST_FOURIER, fourier_multiply, fourier_square}
 import limbs.limb.{BITS, MASK, high, low}
 
-let ROWS = 112
-let FOURIER = 180
+let ROWS = 160
+let FOURIER = 220
 
-// The same for a square, whose rows cost less.
-let SQUARE_ROWS = 112
-let SQUARE_FOURIER = 220
+// The same for a square, whose rows cost less: up to where the transform wins.
+let SQUARE_ROWS = 220
 
 // a * b.
 fn multiply(a: List[Int], b: List[Int]) -> List[Int] {
@@ -60,7 +59,7 @@ fn square(a: List[Int]) -> List[Int] {
   if n <= SQUARE_ROWS {
     return trimmed(square_rows(a))
   }
-  if n >= SQUARE_FOURIER and 2 * n <= MOST_FOURIER {
+  if 2 * n <= MOST_FOURIER {
     return trimmed(fourier_square(a))
   }
 

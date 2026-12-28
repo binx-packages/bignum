@@ -14,10 +14,10 @@ import limbs.shifting.{bits_of, down, up}
 
 // From this many limbs, in the divisor and in the quotient, the inverse wins. Measured:
 // bench/sizes.bx.
-let NEWTON = 900
+let NEWTON = 950
 
 // The same for an inverse that's worked out once and used many times.
-let KNOWN = 360
+let KNOWN = 420
 
 type Division {
   quotient: List[Int]
@@ -131,14 +131,14 @@ fn divide_ready(a: List[Int], b: List[Int]) -> Division {
 
 fn by_school(a: List[Int], b: List[Int], shift: Int) -> Division {
   let found = school(a, b, shift)
-  let at = a.len() - b.len() + 1
-  Division(part(found, 0, at), part(found, at, found.len()))
+  Division(part(found, b.len(), found.len()), part(found, 0, b.len()))
 }
 
 /*
   The school's way, with both numbers moved up by `shift` bits so that the highest bit of
-  b is the highest of its limb. The quotient goes first (a.len() - b.len() + 1 limbs),
-  then the remainder, moved back (b.len() limbs).
+  b is the highest of its limb. The answer has the remainder first, moved back (b.len()
+  limbs), then the quotient (a.len() - b.len() + 1 limbs): each limb of it takes the place
+  of the column that it empties.
 
   Each row takes its halves of products off the columns (limbs/limb.bx), and only the
   highest two columns are settled before each step. A limb of the quotient is worked out
@@ -170,7 +170,6 @@ private fn school(a: List[Int], b: List[Int], shift: Int) -> List[Int] {
   let top = x[n - 1]
   let second = x[n - 2].to_float()
   let inverse = 1.0 / (top.to_float() + second * UNDER_F)
-  var out = List.filled(a.len() + 1, 0)
   var j = m
   while j >= 0 {
     let k = j + n
@@ -186,8 +185,7 @@ private fn school(a: List[Int], b: List[Int], shift: Int) -> List[Int] {
     let rest = (highest << BITS) +% limb -% q1 *% top
     let under = (left[k - 2].to_float() - q1.to_float() * second) * UNDER_F
     let q = q1 +% (((rest.to_float() + under) * inverse).round().to_int() ?? 0)
-    out[j] = q
-    left[k] = 0
+    left[k] = q
 
     var before = 0
     for i in 0..n - 1 {
@@ -211,7 +209,7 @@ private fn school(a: List[Int], b: List[Int], shift: Int) -> List[Int] {
 
   // Less than zero is left: one b back.
   if left[n - 1] < 0 {
-    out[0] = out[0] - 1
+    left[n] = left[n] - 1
     carry = 0
     for i in 0..n {
       let s = left[i] + x[i] + carry
@@ -221,16 +219,16 @@ private fn school(a: List[Int], b: List[Int], shift: Int) -> List[Int] {
   }
 
   carry = 0
-  for i in 0..m + 1 {
-    let s = out[i] + carry
-    out[i] = s & MASK
+  for i in n..n + m + 1 {
+    let s = left[i] + carry
+    left[i] = s & MASK
     carry = s >> BITS
   }
   for i in 0..n - 1 {
-    out[m + 1 + i] = (left[i] >> shift) | ((left[i + 1] << under_shift) & MASK)
+    left[i] = (left[i] >> shift) | ((left[i + 1] << under_shift) & MASK)
   }
-  out[m + n] = left[n - 1] >> shift
-  out
+  left[n - 1] = left[n - 1] >> shift
+  left
 }
 
 // ================================================================ with an inverse
