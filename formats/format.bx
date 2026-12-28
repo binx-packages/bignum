@@ -141,11 +141,11 @@ private fn in_full(x: BigFloat, how: Format) -> String! {
   }
   let digits = found.digits
   if found.before <= 0 {
-    return laid_out(x.negative, "", "0", "{how.point}{"0".repeat(-found.before)}{digits}", how)
+    return laid_out(x.is_negative(), "", "0", "{how.point}{"0".repeat(-found.before)}{digits}", how)
   }
   let whole = digits.slice(0, digits.len() < found.before ? digits.len() : found.before).pad_right(found.before, "0")
   let tail = digits.len() > found.before ? how.point + digits.slice(found.before, digits.len()) : ""
-  laid_out(x.negative, "", whole, tail, how)
+  laid_out(x.is_negative(), "", whole, tail, how)
 }
 
 private fn scientific(x: BigFloat, how: Format) -> String! {
@@ -155,7 +155,7 @@ private fn scientific(x: BigFloat, how: Format) -> String! {
   }
   let digits = found.digits
   let tail = digits.len() > 1 ? how.point + digits.slice(1, digits.len()) : ""
-  laid_out(x.negative, "", digits.slice(0, 1), "{tail}e{found.before - 1}", how)
+  laid_out(x.is_negative(), "", digits.slice(0, 1), "{tail}e{found.before - 1}", how)
 }
 
 private fn hexadecimal(x: BigFloat, how: Format) -> String! {
@@ -167,7 +167,7 @@ private fn hexadecimal(x: BigFloat, how: Format) -> String! {
   let digits = parts[0].replace("0x", "").replace(".", "")
   let rest = digits.slice(1, digits.len()).pad_right(how.places ?? 0, "0")
   let tail = rest == "" ? "" : how.point + rest
-  laid_out(x.negative, "0x", digits.slice(0, 1), "{tail}p{parts[1]}", how)
+  laid_out(x.is_negative(), "0x", digits.slice(0, 1), "{tail}p{parts[1]}", how)
 }
 
 // A number times 10^places, with its point.
@@ -175,7 +175,7 @@ private fn decimals(n: BigInt, places: Int, how: Format) -> String! {
   let text = pointed(n.abs(), places, ".")
   let at = places == 0 ? text.len() : text.len() - places - 1
   let tail = places == 0 ? "" : how.point + text.slice(at + 1, text.len())
-  laid_out(n.negative, "", text.slice(0, at), tail, how)
+  laid_out(n.is_negative(), "", text.slice(0, at), tail, how)
 }
 
 // ================================================================ the layout

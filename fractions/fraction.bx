@@ -4,7 +4,7 @@
 */
 
 import fractions.{decimals}
-import integers.big_int.{BigInt, ONE, of}
+import integers.big_int.{BigInt, ONE, of, signed}
 import integers.dividing.{share}
 import integers.limits.{MOST_BITS, too_long}
 import integers.rounding.{Rounding}
@@ -239,7 +239,7 @@ fn reduced(numerator: BigInt, denominator: BigInt) -> Fraction {
     let above = numerator.limbs[0]
     let below = denominator.limbs[0]
     let shared = gcd_int(above, below)
-    return Fraction(BigInt(numerator.negative, [above / shared]), BigInt(false, [below / shared]))
+    return Fraction(signed(numerator.is_negative(), [above / shared]), signed(false, [below / shared]))
   }
   let shared = numerator.gcd(denominator)
   if shared == ONE {

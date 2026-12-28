@@ -41,21 +41,14 @@ interface Binary {
 extend Int implements Binary {
   fn parts(self) -> Parts {
     let n = self.big()
-    Parts(n.negative, n.limbs, 0, 0)
+    Parts(n.is_negative(), n.limbs, 0, 0)
   }
 }
 
 extend BigInt implements Binary {
   fn parts(self) -> Parts {
-    Parts(self.negative, self.limbs, 0, 0)
+    Parts(self.is_negative(), self.limbs, 0, 0)
   }
-}
-
-// JSON can't read an enum whose cases hold something, so no type that has one either. In
-// JSON, a BigFloat goes as its text: x.text(), and bignum.parse_float.
-enum JsonTakesItsText {
-  Yes
-  Because(reason: String)
 }
 
 /*
@@ -67,7 +60,7 @@ enum JsonTakesItsText {
   another precision is another value.
 */
 type BigFloat implements Binary {
-  negative: Bool
+  private negative: Bool
 
   // The number is limbs * 2^exponent, with no zero limb at either end.
   limbs: List[Int]
@@ -79,10 +72,6 @@ type BigFloat implements Binary {
 
   // Where the last function left it, next to the exact answer.
   side: Side
-
-  // Nothing to set: with it, json.decode and json.encode refuse a BigFloat while the program
-  // is compiled, and don't make one that breaks the rules above.
-  json: JsonTakesItsText? = none
 
   fn parts(self) -> Parts {
     Parts(self.negative, self.limbs, self.exponent, self.precision)

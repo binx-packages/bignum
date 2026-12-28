@@ -31,7 +31,7 @@ extend Int implements Whole {
   gives a new one. == compares two of them.
 */
 type BigInt implements Whole {
-  negative: Bool
+  private negative: Bool
   limbs: List[Int]
 
   fn big(self) -> BigInt {

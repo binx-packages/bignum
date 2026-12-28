@@ -29,7 +29,7 @@ extend Int implements Real {
 extend BigInt implements Real {
   fn to_big_float(self, how: FloatSettings) -> BigFloat! {
     check_precision(how.precision)
-    settle(self.negative, self.limbs, 0, false, how.precision, how.rounding)
+    settle(self.is_negative(), self.limbs, 0, false, how.precision, how.rounding)
   }
 }
 
@@ -48,7 +48,7 @@ extend Float implements Real {
 extend Fraction implements Real {
   fn to_big_float(self, how: FloatSettings) -> BigFloat! {
     check_precision(how.precision)
-    let above = Parts(self.numerator.negative, self.numerator.limbs, 0, 0)
+    let above = Parts(self.numerator.is_negative(), self.numerator.limbs, 0, 0)
     quotient(above, Parts(false, self.denominator.limbs, 0, 0), how.precision, how.rounding)
   }
 }

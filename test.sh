@@ -6,4 +6,4 @@
 set -eu
 cd "$(dirname "$0")"
 
-"${BINX:-binx}" test --coverage --min 100 "$@"
+"${BINX:-binx}" test --coverage --min 100 --timeout 60 "$@"

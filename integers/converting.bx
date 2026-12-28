@@ -114,7 +114,7 @@ fn from_signed_bytes(bytes: Bytes, order: ByteOrder) -> BigInt {
   if bytes.len() == 0 or bytes.byte(order == BigEndian ? 0 : bytes.len() - 1) < 128 {
     return size
   }
-  size.subtract(BigInt(false, shifting.up([1], 8 * bytes.len())))
+  size.subtract(signed(false, shifting.up([1], 8 * bytes.len())))
 }
 
 // The number that a Float is. Fails (Invalid) when it isn't a whole one: 2.5, NaN, inf.

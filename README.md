@@ -595,7 +595,7 @@ The others were measured, on products of 256 to 4,096 bits: 60 bits take the sam
 ## Limits
 
 - **It isn't constant-time**, so it isn't for secret keys: [above](#not-for-secret-keys).
-- **Never decode JSON from outside into a type with a `BigInt` or a `Fraction` field.** BinX has no private fields, so `json.decode` would fill the limbs with whatever the text says, and such a number can stop the program or make it run for ever. Make the field a String, and use `parse` and `.text()`. JSON numbers lose their last digits in many languages anyway, so a text is the usual way to send them. With a `BigFloat` field, the program doesn't compile. The other two don't have that guard, because it makes sums of small numbers 2 to 10% slower.
+- **In JSON they go as texts.** A type with a `BigInt`, `Fraction` or `BigFloat` field isn't read from JSON or written to it, and the compiler says so: what's inside has rules that a text from outside could break. Make the field a String, and use `.text()` and `parse`. JSON numbers lose their last digits in many languages anyway, so a text is the usual way to send them.
 - **No sines, logarithms or powers with a fraction** for a `BigFloat`. Go's `big.Float` has none either.
 - **No infinity, no `NaN` and no -0**: [a failure instead](#floats-of-any-precision).
 - **A `BigFloat` is written in base 10 or 16 only.** Go's formats `'b'` and `'p'` are for looking inside: `x.limbs` and `x.exponent` do that.

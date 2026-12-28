@@ -152,5 +152,5 @@ fn of_decimal(d: Decimal) -> Fraction {
     values.push(digits.byte(i) - 48)
   }
   let size = signed(text.starts_with("-"), reading.read(values, 10))
-  reduced(size, BigInt(false, products.power([10], d.places())))
+  reduced(size, signed(false, products.power([10], d.places())))
 }

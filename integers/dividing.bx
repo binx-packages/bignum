@@ -79,14 +79,14 @@ private fn not_zero(by: BigInt) -> BigInt! {
 // a divided by b, which isn't 0.
 fn share(a: BigInt, b: BigInt, rounding: Rounding) -> Divided {
   let found = division.divide(a.limbs, b.limbs)
-  let negative = a.negative != b.negative
-  let rest = signed(a.negative, found.remainder)
+  let negative = a.is_negative() != b.is_negative()
+  let rest = signed(a.is_negative(), found.remainder)
   if found.remainder.len() == 0 or not goes_on(found, b.limbs, rounding, negative) {
     return Divided(signed(negative, found.quotient), rest)
   }
 
   // One more, away from zero: a divisor less is left.
-  let quotient = BigInt(negative, limbs.add(found.quotient, [1]))
+  let quotient = signed(negative, limbs.add(found.quotient, [1]))
   Divided(quotient, negative ? rest.add(b) : rest.subtract(b))
 }
 
