@@ -4,5 +4,5 @@ Copyright 2026 Israel Pereira and the BinX contributors
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
 tests/data/ holds what Python's int and fractions.Fraction answer for numbers taken at
-random (tools/vectors.py). bench/ compares with Go's math/big and Rust's num-bigint,
+random (tools/vectors.py), and what Go's math/big.Float answers (tools/go). bench/ compares with Go's math/big and Rust's num-bigint,
 num-rational and num-integer. No code of theirs is in this product.

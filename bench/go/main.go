@@ -61,6 +61,20 @@ func run(name string, bits int) {
 	}
 }
 
+func runFloat(name string, prec uint) {
+	made := func() *big.Float { return new(big.Float).SetPrec(prec) }
+	size := func(x *big.Float) uint64 { return uint64(x.MantExp(nil)) }
+	x := made().Sqrt(made().SetInt64(2))
+	y := made().Quo(made().SetInt64(1), made().SetInt64(3))
+	text := x.Text('g', -1)
+	measure("float-add-"+name, func() uint64 { return size(made().Add(x, y)) })
+	measure("float-multiply-"+name, func() uint64 { return size(made().Mul(x, y)) })
+	measure("float-divide-"+name, func() uint64 { return size(made().Quo(x, y)) })
+	measure("float-sqrt-"+name, func() uint64 { return size(made().Sqrt(x)) })
+	measure("float-to-text-"+name, func() uint64 { return uint64(len(x.Text('g', -1))) })
+	measure("float-from-text-"+name, func() uint64 { z, _ := made().SetString(text); return size(z) })
+}
+
 func main() {
 	run("128", 128)
 	run("2048", 2048)
@@ -79,4 +93,7 @@ func main() {
 	f := new(big.Rat).SetFrac(number(3, 128), number(5, 128))
 	g := new(big.Rat).SetFrac(number(7, 128), number(11, 128))
 	measure("fraction-add-128", func() uint64 { return low(new(big.Rat).Add(f, g).Num()) })
+
+	runFloat("128", 128)
+	runFloat("2048", 2048)
 }

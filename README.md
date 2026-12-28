@@ -1,6 +1,6 @@
 # bignum
 
-Whole numbers of any size and exact fractions, for [BinX](https://binx-lang.org). What Go has in `math/big` (`Int` and `Rat`) and Rust in `num-bigint`, `num-rational` and `num-integer`, in one package.
+Whole numbers of any size, exact fractions, and floats of any precision, for [BinX](https://binx-lang.org). What Go has in `math/big` (`Int`, `Rat` and `Float`) and Rust in `num-bigint`, `num-rational` and `num-integer`, in one package.
 
 ```binx
 import bignum
@@ -15,10 +15,13 @@ fn main() -> ! {
   let third = bignum.fraction(1, 3)?
   print(third.add(third).add(third).text())          // 1
   print(third.decimal_text(5, "half-up")?)           // 0.33333
+
+  print(bignum.big_float(2, 200)?.sqrt()?.text())    // 1.41421356237309504880168872420969807856967187537694807317668
+  print(n.format(bignum.Format(group: " "))?)        // 123 456 789 012 345 678 901 234 567 890
 }
 ```
 
-- **Exact.** Compared with Python on 12,155 cases in every test run, and on some 190,000 more with other seeds while it was written.
+- **Exact.** Compared with Python and Go on 21,710 cases in every test run, and on some 900,000 more with other seeds while it was written.
 - **Fast on long numbers.** Two numbers of 100,000 digits multiply in 0.75 ms, 3 times faster than Go and 4 times faster than Rust. On numbers of 128 bits it's 2 to 6 times slower than they are: [the whole table](#speed).
 - **Made for text from outside.** A limit on the digits, a time that hardly grows faster than the length, and failures with the reason.
 - **Not for secret keys.** The time an operation takes says something about its numbers: [read why](#not-for-secret-keys).
@@ -33,7 +36,7 @@ binx add github.com/binx-packages/bignum
 
 ## Contents
 
-- [Two types](#two-types)
+- [Three types](#three-types)
 - [Making a number](#making-a-number)
 - [Text from outside](#text-from-outside)
 - [Calculating](#calculating)
@@ -47,6 +50,8 @@ binx add github.com/binx-packages/bignum
 - [Random numbers](#random-numbers)
 - [Back to other types](#back-to-other-types)
 - [Fractions](#fractions)
+- [Floats of any precision](#floats-of-any-precision)
+- [Writing for people](#writing-for-people)
 - [Settings and limits](#settings-and-limits)
 - [Not for secret keys](#not-for-secret-keys)
 - [Compared with Go and Rust](#compared-with-go-and-rust)
@@ -55,11 +60,11 @@ binx add github.com/binx-packages/bignum
 - [Limits](#limits)
 - [Tests](#tests)
 
-## Two types
+## Three types
 
-`BigInt` is a whole number of any size, and `Fraction` one whole number over another. Both are values, like an Int: nothing changes them, and each function gives a new one.
+`BigInt` is a whole number of any size, and `Fraction` one whole number over another: both are exact. `BigFloat` is a Float with as many bits as you say, and it rounds as a Float does. They're values, like an Int: nothing changes them, and each function gives a new one.
 
-BinX has no operators for types of a package, so `a + b` is `a.add(b)`. Where a function takes a `BigInt`, it takes an Int too: `n.add(1)`. Where one takes a `Fraction`, it takes an Int, a `BigInt` or a Decimal.
+BinX has no operators for types of a package, so `a + b` is `a.add(b)`. Where a function takes a `BigInt`, it takes an Int too: `n.add(1)`. Where one takes a `Fraction`, it takes an Int, a `BigInt` or a Decimal. Where one takes a `BigFloat`, it takes an Int or a `BigInt`.
 
 A number goes into a text with `.text()`: `"{n.text()} stars"`. In the examples below, the comment says what `.text()` gives.
 
@@ -270,7 +275,7 @@ bignum.of(-300).to_signed_bytes("big").hex()         // fed4
 ```
 
 - `to_int()` and `to_decimal()` give `none` when the number doesn't fit: over 9,223,372,036,854,775,807, or over 38 digits.
-- `to_float()` is the nearest Float, and `inf` when the number is over the biggest one.
+- `to_float()` is the nearest Float, and `inf` when the number is over the biggest one. `nearest_float()` says on which side of the number it is too: its `value` is the Float, and its `side` is `"below"`, `"exact"` or `"above"`. A `Fraction` and a `BigFloat` have both functions.
 - `to_bytes(order)` has no zeros in front and no sign. `to_bytes_of(count, order)` fills up to a size, for a format with fixed widths, and fails when the number needs more.
 - `digits(base)` gives the digits as a list of Ints, from the highest, in a base from 2 to 256.
 - `n.limbs` and `n.negative` are how the number is kept (see [How it works](#how-it-works)). Read them if you like, but make numbers with the functions above.
@@ -329,6 +334,112 @@ bignum.parse_fraction("3.14159265")?.simplest(10)?   // 22/7
 bignum.parse_fraction("3.14159265")?.simplest(1000)? // 355/113
 ```
 
+## Floats of any precision
+
+A `BigFloat` keeps as many bits as you ask for, from 1 to 64 million, and a power of two. 53 bits are a Float, 113 a Float of 128 bits, and each decimal digit needs 3.33 bits: 200 bits are 60 digits.
+
+```binx
+bignum.big_float(2, 100)?                            // 2
+bignum.big_float(0.1, 100)?                          // 0.1000000000000000055511151231258
+bignum.big_float(bignum.fraction(1, 3)?, 100)?       // 0.3333333333333333333333333333335
+bignum.parse_float("0.1", 100)?                      // 0.1
+bignum.parse_float("-1.5e-3", 53)?                   // -0.0015
+bignum.parse_float("1e1000000", 53)?                 // 1e1000000
+```
+
+`big_float(x, precision)` takes an Int, a Float, a Decimal, a `BigInt`, a `Fraction` or another `BigFloat`. The second line has the digits of the Float that's nearest to 0.1: write numbers like that as a text or a Decimal.
+
+```binx
+let x = bignum.big_float(1.5, 53)?
+x.add(1)                             // 2.5
+x.subtract(2)                        // -0.5
+x.multiply(-3)?                      // -4.5
+x.divide(4)?                         // 0.375
+x.square()?                          // 2.25
+x.sqrt()?                            // 1.224744871391589
+x.negate()                           // -1.5
+x.times_power_of_two(10)?            // 1536
+```
+
+**Rounding.** Every answer is the exact one, rounded once. It has the bits of the longer of the two numbers, and rounds the way the first one says: `"half-even"`, unless you ask for another of the [seven roundings](#dividing-and-rounding). Both are fields, `x.precision` and `x.rounding`, and `with_precision(bits)?` and `with_rounding(way)` give the same number with others. `x.side` says where the last function left the number, next to the exact answer: `"below"`, `"exact"` or `"above"`. `is_exact()` is the short way to ask.
+
+```binx
+let down = bignum.big_float_with(1, bignum.FloatSettings(precision: 24, rounding: "down"))?
+let third = down.divide(3)?
+third                                // 0.3333333
+third.is_exact()                     // false
+third.with_precision(5)?             // 0.33
+```
+
+**No infinity, no `NaN`, no -0.** In Go, a division by 0 gives `+Inf`, and a mistake goes on to the end of the program. Here a division by 0, a root below 0, and an answer with an exponent over 2,147,483,647 either way (Go's limits) fail where they happen, with their reason. That's why `multiply`, `divide`, `square` and `sqrt` want a `?`, and `add` and `subtract` don't. Nothing becomes 0 because it's small.
+
+**Text.** `text()` has the fewest digits that `parse_float` reads back as the same number. From 22 digits before the point, or 6 zeros after it, it has an exponent.
+
+```binx
+let c = bignum.big_float(299792458, 53)?
+c.text()                             // 299792458
+c.decimal_text(2, "half-up")?        // 299792458.00
+c.scientific_text(3, "half-up")?     // 3.00e8
+c.hex_text()                         // 0x1.1de784ap28
+```
+
+`hex_text()` is exact and short, and it's what C, Go and Python write for a Float too. `parse_float_with(text, settings)` reads it back with `prefixes: true`:
+
+| `FloatSettings` | Without it | What it does |
+|---|---|---|
+| `precision` | 128 | The bits |
+| `rounding` | `"half-even"` | How the number is rounded, and what's calculated from it |
+| `base` | 10 | The base of a text: 2, 8, 10 or 16 |
+| `most_digits` | 100,000 | A longer text is refused |
+| `underscores` | `false` | Takes `1_000.5` |
+| `prefixes` | `false` | Takes `0x1.8p3`, `0o17` and `0b1.1`, which say the base |
+
+After a number, `e` is the exponent in base 10, and `p` a power of two in any base. A text like `1e2000000000` costs nothing: a power of ten that long is never worked out whole.
+
+**Other types.** `to_int()` gives `none` when the number isn't whole or doesn't fit. `floor()?`, `ceil()?`, `trunc()?` and `round(way)?` give a `BigInt`; `to_fraction()?` is exact; `to_decimal(places, way)?`, `to_float()` and `nearest_float()` round. The first five and `to_decimal` fail when the answer would have more than 64 million bits, or more digits than a Decimal.
+
+**Comparing.** `compare`, `equals`, `less_than`, `greater_than`, `at_least` and `at_most` compare the numbers. `==` looks at the settings too, so the same number with another precision isn't `==`: use `equals`. There are `min`, `max`, `sign`, `abs`, `is_zero`, `is_negative`, `is_positive` and `is_whole` too.
+
+`size_exponent()` is the exponent that Go's `MantExp` gives, and `least_precision()` how many bits the number really needs.
+
+## Writing for people
+
+`format` lays a number out, with the settings of a `Format`. Say only what you change:
+
+```binx
+let n = bignum.of(-1234567)
+n.format(bignum.Format(group: ","))?                            // -1,234,567
+n.format(bignum.Format(group: " ", places: 2, point: ","))?     // -1 234 567,00
+n.format(bignum.Format(width: 12, align: "zeros"))?             // -00001234567
+bignum.of(42).format(bignum.Format(sign: "plus"))?              // +42
+bignum.of(255).format(bignum.Format(base: 16, prefix: true))?   // 0xff
+
+let rate = bignum.fraction(200000, 3)?
+rate.format(bignum.Format(places: 2, group: ","))?              // 66,666.67
+
+let mass = bignum.parse_float("5.9722e24", 53)?
+mass.format(bignum.Format(style: "scientific", places: 1))?     // 6.0e24
+mass.format(bignum.Format(group: " "))?                         // 5 972 200 000 000 000 000 000 000
+```
+
+| Setting | Without it | What it does |
+|---|---|---|
+| `group` | none | What goes between groups of digits: `","`, `" "`, a narrow space |
+| `group_size` | 3 | The digits of a group |
+| `places` | see below | The digits after the point |
+| `rounding` | `"half-up"` | How they're rounded, once |
+| `point` | `"."` | The decimal point: `","` in French |
+| `sign` | `"minus"` | Before a number that isn't below 0: nothing, a `+` (`"plus"`) or a space (`"space"`) |
+| `width` | 0 | The fewest letters of the text |
+| `align` | `"right"` | Where the number goes in them: `"left"`, `"center"`, or `"zeros"`, on the right with zeros in front |
+| `least_digits` | 1 | The fewest digits before the point, with zeros in front: 7 is `007` with 3 |
+| `base` | 10 | From 2 to 36, for a `BigInt` |
+| `prefix` | `false` | `0b`, `0o` or `0x` before bases 2, 8 and 16, for a `BigInt` |
+| `capitals` | `false` | `FF`, `1E9` |
+| `style` | `"plain"` | For a `BigFloat`: `"scientific"` (`1.5e9`) or `"hexadecimal"` (`0x1.8p3`) |
+
+Without `places`, a `BigInt` has no point, a `BigFloat` has as many digits as `text()`, and a `Fraction` fails, because most have decimals without end. A setting that the number can't follow fails too (Invalid) and says why, as `base: 16` for a `Fraction`. With `align: "zeros"` and groups, the zeros are in groups too, as in Python: the text can be one letter wider than `width`, because a number doesn't start with a comma.
+
 ## Settings and limits
 
 `parse_with` and `parse_fraction_with` take a `Reading`. Say only what you change:
@@ -358,7 +469,7 @@ Public numbers are fine: checking a signature with a public key, ids, puzzles, l
 
 ## Compared with Go and Rust
 
-Everything that Go's `Int` and `Rat` do, and what `num-bigint`, `num-integer` and `num-rational` do, has a function here, but for what [Limits](#limits) lists.
+Everything that Go's `Int`, `Rat` and `Float` do, and what `num-bigint`, `num-integer` and `num-rational` do, has a function here, but for what [Limits](#limits) lists.
 
 | Here | Go `math/big` | Rust `num-*` |
 |---|---|---|
@@ -384,6 +495,14 @@ Everything that Go's `Int` and `Rat` do, and what `num-bigint`, `num-integer` an
 | `decimal_text` | `FloatString`, half away from zero | – |
 | `decimal_places` | `FloatPrec` | – |
 | `simplest` | – | `approximate_float`, from a Float |
+| `nearest_float` | `Float64`, with its accuracy | – |
+| `big_float`, `parse_float` | `big.Float`, `ParseFloat` | – |
+| `precision`, `rounding`, `side` | `Prec`, `Mode`, `Acc` | – |
+| `with_precision`, `with_rounding` | `SetPrec`, `SetMode` | – |
+| `"half-even"`, `"half-up"`, `"down"`, `"up"`, `"floor"`, `"ceiling"` | `ToNearestEven`, `ToNearestAway`, `ToZero`, `AwayFromZero`, `ToNegativeInf`, `ToPositiveInf` | – |
+| `times_power_of_two`, `size_exponent`, `least_precision` | `SetMantExp`, `MantExp`, `MinPrec` | – |
+| `text`, `scientific_text`, `decimal_text`, `hex_text` of a `BigFloat` | `Text` with `'g'` and -1, `'e'`, `'f'`, `'x'` | – |
+| `format` | `Format`, by `fmt.Sprintf("%+20d")`; no groups | `{:+20}`; no groups |
 
 ## Speed
 
@@ -435,9 +554,9 @@ Each operation makes a new number. 128 bits are 39 digits, and 2,048 bits, 617. 
 
 "bignum" is the default build. "Tuned" is `--unchecked --no-preempt`, which turns off the checks of overflow and of list indexes. It changes little, because the arithmetic already runs in the loops that the compiler hands to LLVM.
 
-**Where it wins, and why.** Long numbers are multiplied with a Fourier transform. Go and Rust stop at Karatsuba and Toom-3, whose time grows faster. Division, square roots and reading a text are made of products, so they win too.
+**Where it wins, and why.** Long numbers are multiplied with a Fourier transform. Go and Rust stop at Karatsuba and Toom-3, whose time grows faster. Division, square roots and reading a text are made of products, so they win too. A `BigFloat` is written from the bits that it needs and no more, where Go writes the whole number and then rounds it.
 
-**Where it loses, and why.** At 2,048 bits Go is 2 times faster, because it's written in assembly around an instruction that BinX can't reach: 64 bits by 64 bits, with all 128 bits of the answer. At 128 bits, the arithmetic is short and the rest counts: a new list for each number, and calls into the compiled loops, some 30 ns each. If your numbers fit in 38 digits, a Decimal is faster than all of this.
+**Where it loses, and why.** At 2,048 bits, Go's assembly adds products of 64 bits by 64 with the processor's carry, and BinX can't reach the carry: so a limb here has 52 bits, which leave room for sums, and there are 1.5 times more products. Each product takes the same time as Go's. At 128 bits, the arithmetic is short and the rest counts: a new list and a new number, some 15 ns each, and a call into the compiled loops. If your numbers fit in 38 digits, a Decimal is faster than all of this.
 
 How it was measured: `bench/run.sh`, Go 1.25.4, num-bigint 0.4.8, three rounds taking turns, the best of each, and the three programs give the same answers. The computer was shared with other work (load average 6 to 13): earlier rounds agreed within 10%, but measure again before you rely on small differences. The clock of BinX counts milliseconds, so each number is the average over 15 ms or more.
 
@@ -445,27 +564,30 @@ How it was measured: `bench/run.sh`, Go 1.25.4, num-bigint 0.4.8, three rounds t
 
 A number is a sign and a list of limbs: digits in base 2^52, the lowest first.
 
-**Why 52 bits.** BinX multiplies two Ints of 64 bits and keeps the lower 64 bits of the answer. The upper ones, which long multiplication needs, are lost. So each column of a product is added up twice: once in Ints, which keep the low 64 bits exactly, and once in Floats, which keep the high ones and are wrong by a little. The two together give the exact sum, as long as the Floats are wrong by less than half of 2^64, and [`limbs/limb.bx`](limbs/limb.bx) proves that up to 112 products. A Float has 53 bits, so a limb of 52 fits.
+**Why 52 bits.** An Int has 64. The product of two limbs is cut in two halves of 52 bits, and an Int holds the sum of 2,047 halves: so a long product adds up whole columns first, and moves the carries once, at the end. Without a carry to wait for, the processor works on several products at the same time. A Float has 53 bits, so a limb fits in one too, which the Fourier transform and the quotients of a division use.
 
-The others were measured too, on a product of 2,048 bits: 1.0 µs with 52 bits, 1.3 to 1.6 µs with digits of 24 bits in Floats, 2.1 µs with 28 bits in Ints, 2.3 µs with limbs of 64 bits cut in halves, 4.9 µs with limbs of 32 bits.
+The others were measured, on products of 256 to 4,096 bits: 60 bits take the same time as 52, because moving the carries costs what the shorter numbers save, and 64 bits take 15 to 40% more from 2,048 bits on.
 
-**Multiplying.** Column by column up to 4 limbs, the school's way up to 112 (5,824 bits), Karatsuba up to 180, and then a Fourier transform on Floats. The transform's digits are as wide as a bound on its rounding allows, so its answer is exact and not only likely: the proof is at the top of [`limbs/fourier.bx`](limbs/fourier.bx). Every size was measured with `bench/sizes.bx`.
+**Multiplying.** The school's way up to 160 limbs (8,320 bits), Karatsuba up to 220, and then a Fourier transform on Floats. The transform's digits are as wide as a bound on its rounding allows, so its answer is exact and not only likely: the proof is at the top of [`limbs/fourier.bx`](limbs/fourier.bx). Every size was measured with `bench/sizes.bx`.
 
-**The rest.** Division goes the school's way up to 900 limbs, and then multiplies by an inverse found with Newton's method. `gcd` is Lehmer's. `power_mod` is Montgomery's, with a sliding window. Texts are cut in halves again and again, so reading and writing cost little more than some products.
+**The rest.** Division goes the school's way up to 950 limbs, and then multiplies by an inverse found with Newton's method. `gcd` is Lehmer's. `power_mod` is Montgomery's, with a sliding window. Texts are cut in halves again and again, so reading and writing cost little more than some products.
+
+**A `BigFloat`** is a sign, limbs, and the power of two that they count. Each function works out the exact answer, or enough bits of it and whether something is left, and rounds that once. Between base 2 and base 10 there can be a power of ten with millions of digits: it's worked out to some 60 bits more than needed, with a bound on what that loses. When the lowest and the highest number that it can be round to the same answer, that's the answer. If not, it starts again with twice the bits.
 
 ## Limits
 
 - **It isn't constant-time**, so it isn't for secret keys: [above](#not-for-secret-keys).
-- **Never decode JSON from outside into a type with a `BigInt` or a `Fraction` field.** BinX has no private fields, so `json.decode` would fill the limbs with whatever the text says, and such a number can stop the program or make it run for ever. Make the field a String, and use `parse` and `.text()`. JSON numbers lose their last digits in many languages anyway, so a text is the usual way to send them.
-- **No floats of any precision**, like Go's `big.Float`: no sines or logarithms. A `Fraction` with `decimal_text` is exact, and covers sums, products and divisions.
+- **Never decode JSON from outside into a type with a `BigInt` or a `Fraction` field.** BinX has no private fields, so `json.decode` would fill the limbs with whatever the text says, and such a number can stop the program or make it run for ever. Make the field a String, and use `parse` and `.text()`. JSON numbers lose their last digits in many languages anyway, so a text is the usual way to send them. With a `BigFloat` field, the program doesn't compile. The other two don't have that guard, because it makes sums of small numbers 2 to 10% slower.
+- **No sines, logarithms or powers with a fraction** for a `BigFloat`. Go's `big.Float` has none either.
+- **No infinity, no `NaN` and no -0**: [a failure instead](#floats-of-any-precision).
+- **A `BigFloat` is written in base 10 or 16 only.** Go's formats `'b'` and `'p'` are for looking inside: `x.limbs` and `x.exponent` do that.
 - **No operators**: `a.add(b)`, and not `a + b`. The language has none for types of a package.
-- **No changing in place.** Go's `z.Add(x, y)` uses the memory of `z` again. Here each operation makes a list.
-- **One type, with a sign.** Rust has `BigUint` too. Here, `is_negative()` tells.
+- **No changing in place.** Go's `z.Add(x, y)` uses the memory of `z` again. In BinX a value never changes, so no other part of the program can see your number become another one. The price is a new list for each operation, some 15 ns.
+- **No type without a sign**, as Rust's `BigUint`. A `BigInt` does its work: `parse` and `from_digits` give what the text says, `from_bytes`, `random_below` and `modulo` never give a number below 0, and `n.is_negative()` is the check to make on what comes from outside. `subtract` can go below 0, where a `BigUint` would panic.
 - **`gcd` has no fast way for very long numbers.** Neither have Go and Rust. 100,000 digits take 0.2 s, and a million, 18 s. Fractions of long numbers pay this at each step.
 - **The longest answers** of powers, shifts and factorials have 64 million bits. `add` and `multiply` can go on.
-- **`Rat.SetString`'s hexadecimal fractions** (`0x1.8p3`) aren't read. Nor does `text_base` write the `0x`.
-- **`to_float` doesn't say on which side it rounded**, as Go's `Float64` does. Compare `fraction_from_float(x)?` with the number to know. There's no Float of 32 bits.
-- **No widths nor signs in the text**, as Go's `%+20d`: use `pad_left`.
+- **`parse_fraction` doesn't read hexadecimal fractions** (`0x1.8p3`), as Go's `Rat.SetString` does: `parse_float_with` does, and its `to_fraction()` is exact.
+- **There's no Float of 32 bits.** `with_precision(24)` rounds as one, but for numbers under 2^-126, where a Float of 32 bits has fewer.
 - **No list of divisors, no factoring.**
 
 ## Tests
@@ -474,16 +596,21 @@ The others were measured too, on a product of 2,048 bits: 1.0 µs with 52 bits, 
 ./test.sh
 ```
 
-39 tests, and every line of the package runs. `./test.sh` is `binx test --coverage --min 100`.
+TESTCOUNT tests, and every line of the package runs. `./test.sh` is `binx test --coverage --min 100`.
 
 | File in `tests/` | What it checks |
 |---|---|
 | `integers_test.bx`, `bits_test.bx`, `powers_test.bx`, `texts_test.bx`, `primes_test.bx`, `fractions_test.bx` | 12,155 cases against Python's `int` and `fractions`: random numbers, all ones, powers of two, long runs of the same bit, and lengths around each change of method |
 | `api_test.bx`, `fraction_api_test.bx` | Each function on a small number, and the text of each failure |
-| `kernels_test.bx` | Very long products and divisions, each half of the prime test, a long gap between primes |
-| `hostile_test.bx` | 20,000 random texts, texts of a million digits, the slowest fraction that a text can ask for |
+| `floats_test.bx`, `formats_test.bx` | 6,400 cases more: a `BigFloat` against `fractions` rounded by Python, in the seven ways, and `format` against Python's |
+| `go_floats_test.bx` | 3,155 cases against Go's `big.Float`: calculating, texts both ways, on which side the answer is |
+| `float_api_test.bx`, `format_api_test.bx` | Each function and each setting, exponents of 2 billion, and the text of each failure |
+| `kernels_test.bx` | Very long products and divisions, both sides of each size where the way changes, each half of the prime test, a long gap between primes |
+| `hostile_test.bx` | 40,000 random texts, texts of a million digits, exponents that nobody can write out, the slowest fraction that a text can ask for |
 
-`tools/vectors.py` writes the cases, with another seed and as many as you want: see [CONTRIBUTING.md](CONTRIBUTING.md). `examples/montreal.bx` is a program that uses most of the package.
+One answer isn't Go's. Above a power of two, the numbers are twice as far from each other as under it. Go doesn't look at that when it shortens a text, so it can write a power of two with digits that read back as the number before. Here they read back as the number itself.
+
+`tools/vectors.py` writes Python's cases and `tools/go` Go's, with another seed and as many as you want: see [CONTRIBUTING.md](CONTRIBUTING.md). `examples/montreal.bx` is a program that uses most of the package.
 
 ## License
 

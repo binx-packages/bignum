@@ -69,6 +69,20 @@ fn run(name: String, bits: Int) -> ! {
   }
 }
 
+// The same for a BigFloat of so many bits. The answer is how big it is: the tests have the
+// digits.
+fn run_float(name: String, precision: Int) -> ! {
+  let x = bignum.big_float(2, precision)?.sqrt()?
+  let y = bignum.big_float(1, precision)?.divide(3)?
+  let text = x.text()
+  measure("float-add-{name}", fn() => x.add(y).size_exponent())
+  measure("float-multiply-{name}", fn() => (x.multiply(y) ?? x).size_exponent())
+  measure("float-divide-{name}", fn() => (x.divide(y) ?? x).size_exponent())
+  measure("float-sqrt-{name}", fn() => (x.sqrt() ?? x).size_exponent())
+  measure("float-to-text-{name}", fn() => x.text().len())
+  measure("float-from-text-{name}", fn() => (bignum.parse_float(text, precision) ?? y).size_exponent())
+}
+
 fn main() -> ! {
   run("128", 128)?
   run("2048", 2048)?
@@ -83,4 +97,7 @@ fn main() -> ! {
   let f = bignum.fraction(number(3, 128)?, number(5, 128)?)?
   let g = bignum.fraction(number(7, 128)?, number(11, 128)?)?
   measure("fraction-add-128", fn() => low(f.add(g).numerator))
+
+  run_float("128", 128)?
+  run_float("2048", 2048)?
 }

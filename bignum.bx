@@ -1,5 +1,5 @@
 /*
-  bignum: whole numbers of any size and exact fractions, for BinX.
+  bignum: whole numbers of any size, exact fractions, and floats of any precision, for BinX.
 
     import bignum
 
@@ -13,11 +13,15 @@
     third.add(third).add(third).text()          // 1
     third.decimal_text(5, "half-up")?           // 0.33333
 
-  A BigInt and a Fraction are values, like an Int: nothing changes them, and each function
-  gives a new one. Their functions take an Int too, where they take one of theirs.
+    bignum.big_float(2, 100)?.sqrt()?.text()    // 1.414213562373095048801688724209
+    n.format(bignum.Format(group: ","))?        // 123,456,789,012,345,678,901,234,567,890
 
-  This file is the door: what makes a number. What a number can do is in integers/ (BigInt)
-  and fractions/ (Fraction). limbs/ has the arithmetic itself, and made/ a table.
+  A BigInt, a Fraction and a BigFloat are values, like an Int: nothing changes them, and each
+  function gives a new one. Their functions take an Int too, where they take one of theirs.
+
+  This file is the door: what makes a number. What a number can do is in integers/ (BigInt),
+  fractions/ (Fraction) and floats/ (BigFloat), and how it's laid out in formats/. limbs/ has
+  the arithmetic itself, and made/ a table.
 
   Not for secret keys: the time an operation takes says something about its numbers.
 */

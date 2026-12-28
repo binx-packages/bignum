@@ -1,6 +1,6 @@
 # Contributing to bignum
 
-Thanks for helping! bignum is BinX's package for whole numbers of any size and exact fractions.
+Thanks for helping! bignum is BinX's package for whole numbers of any size, exact fractions and floats of any precision.
 
 ## Reporting a problem or an idea
 
@@ -14,17 +14,19 @@ Every change comes with a test, and `./test.sh` passes: it runs the tests and re
 
 - `bignum.bx`: the door, with what makes a number.
 - `integers/`: what a `BigInt` can do, one file for each topic. Signs, rounding and failures are here.
-- `fractions/`: the same for a `Fraction`.
+- `fractions/`: the same for a `Fraction`, and `floats/` for a `BigFloat`.
+- `formats/`: numbers laid out: widths, groups, signs.
 - `limbs/`: the arithmetic, on lists of limbs without a sign. A limb is 52 bits, the lowest first, and the highest is never 0. `limbs/limb.bx` says why 52.
 - `made/`: a table that `tools/roots.py` writes. Never edit it by hand.
 
-### Compared with Python
+### Compared with Python and Go
 
-`tests/data/` has what Python answers. After a change in `limbs/`, compare many more, with another seed:
+`tests/data/` has what Python answers, and what Go does for a `BigFloat`. After a change in `limbs/`, compare many more, with another seed:
 
 ```sh
 mkdir -p /tmp/cases
 python3 -I tools/vectors.py /tmp/cases 7 10
+(cd tools/go && go run . /tmp/cases/go_floats.txt.gz 7 5000)
 BIGNUM_CASES=/tmp/cases binx test
 ```
 
