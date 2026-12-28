@@ -1,0 +1,44 @@
+/*
+  montreal.bx: numbers too long or too exact for an Int and a Float, on an evening in
+  Montreal. From this folder: binx run montreal.bx
+*/
+
+import bignum
+
+fn main() -> ! {
+  // The lottery: 6 balls out of 49, and the same card every draw for a year.
+  let cards = bignum.binomial(49, 6)?
+  let lose = bignum.fraction(cards.subtract(1), cards)?
+  let win = bignum.fraction(1, 1)?.subtract(lose.power(104)?)
+  print("One chance in {cards.text()}, and in a year of draws {win.multiply(100).decimal_text(5, "half-up")?}%")
+
+  // The deck of the bar: ways to shuffle 52 cards.
+  let shuffles = bignum.factorial(52)?
+  print("Shuffles: {shuffles.text()}, {shuffles.bit_length()} bits")
+
+  // A bill with the taxes of Quebec, shared by seven: exact to the end, then in cents.
+  let bill: Decimal = 184.35
+  let taxes = bignum.parse_fraction("5/100")?.add(bignum.parse_fraction("0.09975")?)
+  let total = bill.fraction().multiply(taxes.add(1))
+  let each = total.divide(7)?
+  print("Total {total.decimal_text(5, "down")?} $, each {each.decimal_text(2, "half-up")?} $, exactly {each.text()}")
+  print("Seven shares give the total back: {each.multiply(7) == total}")
+
+  // The metro's lines meet: trains every 6, 8 and 10 minutes leave Berri-UQAM together.
+  print("Together again after {bignum.of(6).lcm(8).lcm(10).text()} minutes")
+
+  // A 128-bit id, shorter in base 36, and back.
+  let id = bignum.parse_base("7f3a9c51e2b84d06a1c5f0e9d3b27846", 16)?
+  let short = id.text_base(36)?
+  print("Id {short}: {bignum.parse_base(short, 36)? == id}")
+
+  // The first prime of 100 digits.
+  let start = bignum.of(10).power(99)?
+  print("The first prime of 100 digits is 10^99 + {start.next_prime().subtract(start).text()}")
+
+  // A text from outside: a failure, not a crash.
+  match bignum.parse("514-555") {
+    ok(n) -> print(n.text())
+    err(e) -> print("Refused: {e.message}")
+  }
+}

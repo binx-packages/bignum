@@ -11,18 +11,23 @@ import limbs.shifting.{bit_length, bits_of, down, up}
 import math
 
 /*
-  The square root. Each turn has twice as many right bits as the one before: from the
-  root of the highest bits, one step of Newton with a division just as long as needed. The
-  answer is then right, or 1 too many.
+  The square root. The highest bits, 52 at most, give theirs by a Float. Then each turn has
+  twice as many right bits as the one before: one step of Newton, with a division as long
+  as it needs and no longer. The answer is then right, or 1 too many.
 */
 fn square_root(a: List[Int]) -> List[Int] {
   if a.len() == 0 {
     return []
   }
   let half = (bit_length(a) - 1) / 2
-  var root = [1]
-  var known = 0
-  var i = bits_of(half) - 1
+  var i = bits_of(half)
+  while i > 0 and half >> (i - 1) <= 25 {
+    i -= 1
+  }
+  var known = half >> i
+  let first = down(a, 2 * (half - known))[0]
+  var root = [first.to_float().sqrt().to_int() ?? 1]
+  i -= 1
   while i >= 0 {
     let before = known
     known = half >> i

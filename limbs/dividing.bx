@@ -6,13 +6,17 @@
     more                 multiplying by the inverse of the divisor (Newton)
 */
 
-import limbs.adding.{add, compare, joined, part, subtract, trimmed}
+import limbs.adding.{add, compare, joined, part, subtract}
 import limbs.limb.{BASE_F, BITS, MASK, UNDER_F, above}
 import limbs.multiplying.{multiply}
 import limbs.shifting.{bits_of, down, up}
 
-// From this many limbs, in the divisor and in the quotient, the inverse wins. Measured.
-let NEWTON = 160
+// From this many limbs, in the divisor and in the quotient, the inverse wins. Measured:
+// bench/sizes.bx.
+let NEWTON = 900
+
+// The same for an inverse that's worked out once and used many times.
+let KNOWN = 360
 
 // The rows that the school's way takes off before the columns are settled: see `school`.
 let SETTLE = 48
@@ -35,6 +39,9 @@ fn divide(a: List[Int], b: List[Int]) -> Division {
   // Both moved up until the divisor's highest bit is the highest of its limb. The
   // quotient stays the same, and the remainder moves back.
   let shift = BITS - bits_of(b[n - 1])
+  if n < NEWTON or a.len() - n < NEWTON {
+    return by_school(a, b, shift)
+  }
   let found = divide_ready(up(a, shift), up(b, shift))
   Division(found.quotient, down(found.remainder, shift))
 }
@@ -46,7 +53,7 @@ fn divide_by_limb(a: List[Int], b: Int) -> Division {
   }
   let found = by_limb(a, b)
   let last = found[a.len()]
-  Division(trimmed(found.slice(0, a.len())), last == 0 ? [] : [last])
+  Division(part(found, 0, a.len()), last == 0 ? [] : [last])
 }
 
 /*
@@ -86,8 +93,7 @@ fn divide_ready(a: List[Int], b: List[Int]) -> Division {
     if m < 0 {
       return Division([], a)
     }
-    let found = school(a, b)
-    return Division(trimmed(found.slice(0, m + 1)), trimmed(found.slice(m + 1, found.len())))
+    return by_school(a, b, 0)
   }
 
   // A quotient much shorter than the divisor: its highest limbs give the quotient, or
@@ -100,9 +106,16 @@ fn divide_ready(a: List[Int], b: List[Int]) -> Division {
   divide_by_inverse(a, b, inverse_of(b))
 }
 
+fn by_school(a: List[Int], b: List[Int], shift: Int) -> Division {
+  let found = school(a, b, shift)
+  let at = a.len() - b.len() + 1
+  Division(part(found, 0, at), part(found, at, found.len()))
+}
+
 /*
-  The school's way. The quotient goes first (a.len() - b.len() + 1 limbs), then the
-  remainder (b.len() limbs).
+  The school's way, with both numbers moved up by `shift` bits so that the highest bit of
+  b is the highest of its limb. The quotient goes first (a.len() - b.len() + 1 limbs),
+  then the remainder, moved back (b.len() limbs).
 
   The columns keep the low 64 bits and a Float of their sum, as in `rows`
   (limbs/multiplying.bx), and only the highest two are settled before each step. A limb
@@ -111,25 +124,35 @@ fn divide_ready(a: List[Int], b: List[Int]) -> Division {
   half, and what's left stays between -0.51 * b and 0.51 * b: a limb of the quotient can
   be below zero, and the end puts that right.
 
-  Each row takes off less than 2^103.1 from a column, so after 48 rows the Floats are
-  wrong by less than 48 * 49 * 2^(103.1 - 53), a fifth of 2^64: then all the columns are
-  settled, and the Floats are exact again.
+  The first row takes off less than 2^104 from a column, and each of the others less than
+  2^103.1. So after 48 rows the Floats are wrong by less than 48 * 49 * 2^(103.1 - 53), a
+  fifth of 2^64 at most: then all the columns are settled, and the Floats exact again.
 */
-private fn school(a: List[Int], b: List[Int]) -> List[Int] {
+private fn school(a: List[Int], b: List[Int], shift: Int) -> List[Int] {
   let n = b.len()
   let m = a.len() - n
+  let under_shift = BITS - shift
   var low = List.filled(a.len() + 1, 0)
   var near: List[Float] = List.filled(a.len() + 1, 0.0)
-  for i in 0..a.len() {
-    low[i] = a[i]
-    near[i] = a[i].to_float()
+  low[0] = (a[0] << shift) & MASK
+  near[0] = low[0].to_float()
+  for i in 1..a.len() {
+    low[i] = ((a[i] << shift) & MASK) | (a[i - 1] >> under_shift)
+    near[i] = low[i].to_float()
   }
+  low[a.len()] = a[a.len() - 1] >> under_shift
+  near[a.len()] = low[a.len()].to_float()
+
+  var x = List.filled(n, 0)
   var y: List[Float] = List.filled(n, 0.0)
-  for i in 0..n {
-    y[i] = b[i].to_float()
+  x[0] = (b[0] << shift) & MASK
+  y[0] = x[0].to_float()
+  for i in 1..n {
+    x[i] = ((b[i] << shift) & MASK) | (b[i - 1] >> under_shift)
+    y[i] = x[i].to_float()
   }
 
-  let top = b[n - 1]
+  let top = x[n - 1]
   let inverse = 1.0 / (y[n - 1] + y[n - 2] * UNDER_F)
   var out = List.filled(a.len() + 1, 0)
   var j = m
@@ -147,18 +170,18 @@ private fn school(a: List[Int], b: List[Int]) -> List[Int] {
     low[k - 1] = low[k - 1] & MASK
 
     // The limb of the quotient, and once more from what it leaves.
-    let x = low[k] + c1
-    let q1 = ((x.to_float() * BASE_F + low[k - 1].to_float()) * inverse).round().to_int() ?? 0
-    let left = (x << BITS) +% low[k - 1] -% q1 *% top
+    let high = low[k] + c1
+    let q1 = ((high.to_float() * BASE_F + low[k - 1].to_float()) * inverse).round().to_int() ?? 0
+    let left = (high << BITS) +% low[k - 1] -% q1 *% top
     let under = (near[k - 2] - q1.to_float() * y[n - 2]) * UNDER_F
     let q = q1 + (((left.to_float() + under) * inverse).round().to_int() ?? 0)
     out[j] = q
 
     low[k] = 0
-    near[k - 1] = low[k - 1].to_float() + x.to_float() * BASE_F
-    low[k - 1] = low[k - 1] +% (x << BITS)
+    near[k - 1] = low[k - 1].to_float() + high.to_float() * BASE_F
+    low[k - 1] = low[k - 1] +% (high << BITS)
     for i in 0..n {
-      low[j + i] = low[j + i] -% q *% b[i]
+      low[j + i] = low[j + i] -% q *% x[i]
     }
     let f = q.to_float()
     for i in 0..n {
@@ -189,7 +212,7 @@ private fn school(a: List[Int], b: List[Int]) -> List[Int] {
     out[0] = out[0] - 1
     var carry = 0
     for i in 0..n {
-      let s = low[i] + b[i] + carry
+      let s = low[i] + x[i] + carry
       low[i] = s & MASK
       carry = s >> BITS
     }
@@ -201,9 +224,10 @@ private fn school(a: List[Int], b: List[Int]) -> List[Int] {
     out[i] = s & MASK
     carry = s >> BITS
   }
-  for i in 0..n {
-    out[m + 1 + i] = low[i]
+  for i in 0..n - 1 {
+    out[m + 1 + i] = (low[i] >> shift) | ((low[i + 1] << under_shift) & MASK)
   }
+  out[m + n] = low[n - 1] >> shift
   out
 }
 
@@ -232,9 +256,9 @@ private fn corrected(a: List[Int], b: List[Int], near: List[Int]) -> Division {
 */
 fn inverse_of(b: List[Int]) -> List[Int] {
   let n = b.len()
-  if n < NEWTON {
+  if n < KNOWN {
     let ones = List.filled(2 * n, MASK)
-    return trimmed(school(ones, b).slice(0, n + 1))
+    return by_school(ones, b, 0).quotient
   }
 
   let half = n / 2 + 1

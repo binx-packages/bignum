@@ -11,19 +11,39 @@ import tests.tools.vectors.{is_invalid}
 
 // A quotient shorter than a long divisor, a modulus long and even.
 fn test_long_divisions() -> ! {
-  let x = bignum.parse("7".repeat(20000))?
-  let y = bignum.parse("4".repeat(4000))?
-  let r = bignum.parse("2".repeat(19999))?
+  let x = bignum.parse("7".repeat(40000))?
+  let y = bignum.parse("4".repeat(16000))?
+  let r = bignum.parse("2".repeat(39999))?
   let whole = x.multiply(y).add(r)
   assert_eq(whole.divided(x, "down")?.quotient, y)
   assert_eq(whole.divided(x, "down")?.remainder, r)
 
-  let even = bignum.TEN.power(3000)?.add(6)
+  // One less than a multiple: the highest limbs say y, which is 1 too many.
+  let less = x.multiply(y).subtract(1)
+  assert_eq(less.divide(x)?, y.subtract(1))
+  assert_eq(less.remainder(x)?, x.subtract(1))
+
+  let even = bignum.TEN.power(6000)?.add(6)
   var slow = bignum.ONE
   for i in 0..13 {
     slow = slow.multiply(y).modulo(even)?
   }
   assert_eq(y.power_mod(13, even)?, slow)
+}
+
+// Longer than one Fourier transform takes: 77,000 limbs by as many. (2^n - 1)^2 is
+// 2^2n - 2^(n + 1) + 1, and a product keeps what its factors leave by a small number.
+fn test_very_long_products() -> ! {
+  let bits = 4000000
+  let ones = bignum.ONE.shift_left(bits)?.subtract(1)
+  let expected = bignum.ONE.shift_left(2 * bits)?.subtract(bignum.ONE.shift_left(bits + 1)?).add(1)
+  assert_eq(ones.square(), expected)
+  assert_eq(ones.multiply(ones.add(0)), expected)
+
+  let a = bignum.random_bits(bits)?
+  let b = bignum.random_bits(bits)?
+  let by = 4503599627370449
+  assert_eq(a.multiply(b).modulo(by)?, a.modulo(by)?.multiply(b.modulo(by)?).modulo(by)?)
 }
 
 /*

@@ -15,12 +15,12 @@ import limbs.adding.{add, joined, part, subtract, trimmed}
 import limbs.fourier.{MOST_FOURIER, fourier_multiply, fourier_square}
 import limbs.limb.{BITS, MASK, above}
 
-let ROWS = 96
-let FOURIER = 240
+let ROWS = 112
+let FOURIER = 180
 
 // The same for a square, whose rows cost less.
 let SQUARE_ROWS = 112
-let SQUARE_FOURIER = 280
+let SQUARE_FOURIER = 220
 
 // a * b.
 fn multiply(a: List[Int], b: List[Int]) -> List[Int] {
@@ -32,6 +32,9 @@ private fn multiply_shorter(a: List[Int], b: List[Int]) -> List[Int] {
   let m = b.len()
   if m == 0 {
     return []
+  }
+  if a.len() == 1 and a[0] < 67108864 and b[0] < 67108864 {
+    return [a[0] * b[0]]
   }
   if m <= 4 {
     return trimmed(columns(a, b))
@@ -61,7 +64,12 @@ fn square(a: List[Int]) -> List[Int] {
     return trimmed(fourier_square(a))
   }
 
-  // (a1 * x + a0)^2, where 2 * a1 * a0 is (a1 + a0)^2 - a1^2 - a0^2.
+  square_in_halves(a)
+}
+
+// (a1 * x + a0)^2, where 2 * a1 * a0 is (a1 + a0)^2 - a1^2 - a0^2.
+fn square_in_halves(a: List[Int]) -> List[Int] {
+  let n = a.len()
   let half = (n + 1) / 2
   let a0 = part(a, 0, half)
   let a1 = part(a, half, n)
@@ -106,7 +114,7 @@ private fn in_slices(a: List[Int], b: List[Int]) -> List[Int] {
   Karatsuba: a = a1 * x + a0 and b = b1 * x + b0 need three products of half the size,
   as a1 * b0 + a0 * b1 is (a1 + a0) * (b1 + b0) - a1 * b1 - a0 * b0.
 */
-private fn in_halves(a: List[Int], b: List[Int]) -> List[Int] {
+fn in_halves(a: List[Int], b: List[Int]) -> List[Int] {
   let half = (a.len() + 1) / 2
   let a0 = part(a, 0, half)
   let a1 = part(a, half, a.len())

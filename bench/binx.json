@@ -1,0 +1,6 @@
+{
+  "name": "bignum_bench",
+  "dependencies": {
+    "bignum": ".."
+  }
+}

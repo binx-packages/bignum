@@ -21,6 +21,10 @@ fn compare(a: List[Int], b: List[Int]) -> Int {
 
 // a + b.
 fn add(a: List[Int], b: List[Int]) -> List[Int] {
+  if a.len() == 1 and b.len() == 1 {
+    let sum = a[0] + b[0]
+    return sum <= MASK ? [sum] : [sum & MASK, 1]
+  }
   a.len() >= b.len() ? add_shorter(a, b) : add_shorter(b, a)
 }
 
@@ -80,8 +84,15 @@ fn trimmed(limbs: List[Int]) -> List[Int] {
 
 // The limbs from `from` up to, not including, `to`, or up to the end when there are fewer.
 fn part(a: List[Int], from: Int, to: Int) -> List[Int] {
-  let end = to < a.len() ? to : a.len()
-  from >= end ? [] : trimmed(a.slice(from, end))
+  var end = to < a.len() ? to : a.len()
+  while end > from and a[end - 1] == 0 {
+    end -= 1
+  }
+  var out = List.filled(end > from ? end - from : 0, 0)
+  for i in 0..out.len() {
+    out[i] = a[from + i]
+  }
+  out
 }
 
 // a * 2^(52 * count) + low, where low has at most `count` limbs.

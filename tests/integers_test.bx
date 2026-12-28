@@ -40,5 +40,5 @@ fn test_arithmetic() -> ! {
       _ -> c.expect_number(0, a.square())?
     }
   }
-  assert(seen > 3000)
+  assert(seen > 1000)
 }

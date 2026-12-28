@@ -1,0 +1,60 @@
+/*
+  bench/sizes.bx: the time of each way to multiply, for sizes around the ones where
+  limbs/ goes from one to the next. This is how ROWS, FOURIER and the others were chosen.
+
+    cp bench/sizes.bx sizes.bx && binx run sizes.bx; rm sizes.bx
+
+  From the package's own folder, because the ways aren't in its door.
+*/
+
+import bignum
+import limbs.dividing
+import limbs.fourier
+import limbs.multiplying
+import time
+
+private fn best(name: String, f: fn() -> Int) {
+  var calls = 1
+  var least = 1.0e18
+  for turn in 0..12 {
+    let t = time.now_ms()
+    for i in 0..calls {
+      let _ = f()
+    }
+    let took = time.now_ms() - t
+    if took < 10 {
+      calls = calls * 4
+    } else {
+      least = least.min(took.to_float() * 1000.0 / calls.to_float())
+    }
+  }
+  print("  {name.pad_right(24, " ")} {least.fixed(2)} us")
+}
+
+fn main() -> ! {
+  for limbs in [32, 48, 64, 80, 96, 112, 160, 200, 240, 280, 320, 400, 600, 800, 1200, 2000] {
+    let a = bignum.random_bits(52 * limbs).with_bit(52 * limbs - 1, true)?.limbs
+    let b = bignum.random_bits(52 * limbs).with_bit(52 * limbs - 1, true)?.limbs
+    print("{limbs} limbs, {52 * limbs} bits")
+    if limbs <= 112 {
+      best("rows", fn() => multiplying.rows(a, b).len())
+      best("square, rows", fn() => multiplying.square_rows(a).len())
+    }
+    if limbs >= 48 and limbs <= 400 {
+      best("halves", fn() => multiplying.in_halves(a, b).len())
+      best("square, halves", fn() => multiplying.square_in_halves(a).len())
+    }
+    if limbs >= 112 {
+      best("fourier", fn() => fourier.fourier_multiply(a, b).len())
+      best("square, fourier", fn() => fourier.fourier_square(a).len())
+    }
+
+    let long = bignum.random_bits(104 * limbs).with_bit(104 * limbs - 1, true)?.limbs
+    best("divide, school", fn() => dividing.by_school(long, b, 0).quotient.len())
+    if limbs >= 48 {
+      best("divide, inverse", fn() => dividing.divide_by_inverse(long, b, dividing.inverse_of(b)).quotient.len())
+      let inverse = dividing.inverse_of(b)
+      best("divide, known inverse", fn() => dividing.divide_by_inverse(long, b, inverse).quotient.len())
+    }
+  }
+}

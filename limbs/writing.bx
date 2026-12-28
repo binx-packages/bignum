@@ -7,7 +7,7 @@
 */
 
 import limbs.adding.{compare}
-import limbs.dividing.{NEWTON, divide_by_inverse, divide_ready, inverse_of}
+import limbs.dividing.{KNOWN, divide_by_inverse, divide_ready, inverse_of}
 import limbs.limb.{BASE_F, BITS}
 import limbs.multiplying.{power, square}
 import limbs.shifting.{bit_length, bits_of, down, up}
@@ -44,6 +44,9 @@ fn power_of(base: Int, count: Int) -> Int {
 
 // The digits as text, without a sign: small letters after 9.
 fn write(a: List[Int], base: Int) -> String {
+  if base == 10 and a.len() > 0 {
+    return from_groups(groups_of(a, 10), 15, 10, 48).to_bytes().to_string() ?? ""
+  }
   signs(digits_of(a, base)).to_bytes().to_string() ?? ""
 }
 
@@ -64,7 +67,7 @@ fn digits_of(a: List[Int], base: Int) -> List[Byte] {
     let width = bits_of(base) - 1
     return unpacked(a, width, (bit_length(a) + width - 1) / width)
   }
-  from_groups(groups_of(a, base), group_digits(base), base)
+  from_groups(groups_of(a, base), group_digits(base), base, 0)
 }
 
 // The lowest `count` digits of a base that's 2^width, from the highest.
@@ -84,8 +87,9 @@ fn unpacked(a: List[Int], width: Int, count: Int) -> List[Byte] {
   out
 }
 
-// The digits of groups of `each` digits, the lowest group first.
-private fn from_groups(groups: List[Int], each: Int, base: Int) -> List[Byte] {
+// The digits of groups of `each` digits, the lowest group first, each plus `more`: 48
+// makes signs of them in base 10.
+private fn from_groups(groups: List[Int], each: Int, base: Int, more: Int) -> List[Byte] {
   // The highest group has no zeros in front.
   let last = groups.len() - 1
   var count = 0
@@ -104,12 +108,12 @@ private fn from_groups(groups: List[Int], each: Int, base: Int) -> List[Byte] {
     if base == 10 {
       // The compiler knows how to divide fast by a number it can see.
       for k in 1..digits + 1 {
-        out[end - k] = left % 10
+        out[end - k] = left % 10 + more
         left = left / 10
       }
     } else {
       for k in 1..digits + 1 {
-        out[end - k] = left % base
+        out[end - k] = left % base + more
         left = left / base
       }
     }
@@ -161,7 +165,7 @@ private fn powers_for(group: Int, each: Int, levels: Int) -> List[Power] {
     }
     let shift = BITS - bits_of(value[value.len() - 1])
     let ready = up(value, shift)
-    out.push(Power(value, shift, ready, ready.len() < NEWTON ? [] : inverse_of(ready)))
+    out.push(Power(value, shift, ready, ready.len() < KNOWN ? [] : inverse_of(ready)))
   }
   out
 }

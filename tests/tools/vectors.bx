@@ -18,7 +18,7 @@ type Case {
 
   // The number at a place, in base 16.
   fn number(self, i: Int) -> bignum.BigInt! {
-    bignum.parse_base(self.given[i], 16)
+    bignum.parse_with(self.given[i], bignum.Reading(base: 16, most_digits: 10000000))
   }
 
   // The one that's written in base 10: a count.

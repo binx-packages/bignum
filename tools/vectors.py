@@ -23,10 +23,10 @@ TIMES = int(sys.argv[3]) if len(sys.argv) > 3 else 1
 random.seed(SEED)
 LETTERS = "0123456789abcdefghijklmnopqrstuvwxyz"
 
-# Sizes where the way of working changes: limbs of 52 bits, 4 limbs, 96, 112, 240...
+# Sizes where the way of working changes: limbs of 52 bits, 4 limbs, 112, 180, 220...
 EDGES = [1, 2, 51, 52, 53, 62, 63, 64, 65, 103, 104, 105, 156, 207, 208, 209, 260]
 LONG = [52 * n + d for n in (48, 95, 96, 97, 111, 112, 113) for d in (-1, 0, 1)]
-LONGER = [52 * n + d for n in (159, 160, 161, 192, 239, 240, 241, 279, 280, 480) for d in (0, 1)]
+LONGER = [52 * n + d for n in (160, 179, 180, 181, 219, 220, 221, 359, 360, 361, 480) for d in (0, 1)]
 
 
 def size(most):
@@ -170,7 +170,7 @@ def root(a, n):
 
 def integers():
     for _ in range(1500 * TIMES):
-        a, b = some(14000), some(14000)
+        a, b = some(26000), some(26000)
         if random.random() < 0.08:
             b = a + random.randint(-1, 1)
         yield ["arith", h(a), h(b), "=", h(a + b), h(a - b), h(a * b), str((a > b) - (a < b))]

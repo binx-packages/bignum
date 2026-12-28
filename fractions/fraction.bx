@@ -8,6 +8,7 @@ import integers.big_int.{BigInt, ONE, of}
 import integers.dividing.{share}
 import integers.limits.{MOST_BITS, too_long}
 import integers.rounding.{Rounding}
+import limbs.common.{gcd_int}
 
 /*
   What the functions of a Fraction take beside another one: a whole number or a Decimal,
@@ -233,6 +234,12 @@ fn over(numerator: BigInt, denominator: BigInt) -> Fraction! {
 fn reduced(numerator: BigInt, denominator: BigInt) -> Fraction {
   if denominator == ONE {
     return Fraction(numerator, ONE)
+  }
+  if numerator.limbs.len() == 1 and denominator.limbs.len() == 1 {
+    let above = numerator.limbs[0]
+    let below = denominator.limbs[0]
+    let shared = gcd_int(above, below)
+    return Fraction(BigInt(numerator.negative, [above / shared]), BigInt(false, [below / shared]))
   }
   let shared = numerator.gcd(denominator)
   if shared == ONE {
