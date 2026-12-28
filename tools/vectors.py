@@ -177,7 +177,7 @@ def integers():
         if b:
             yield ["divide", h(a), h(b), "=", h(down(a, b)), h(a - b * down(a, b)), h(a % abs(b))]
     for _ in range(60 * TIMES):
-        # Quotients whose limbs are all ones, or zeros, and dividends just under a multiple.
+        # Quotients whose limbs are all ones, or zeros, and dividends 1 under a multiple.
         b = abs(some(14000)) or 1
         a = b * abs(some(14000)) + random.choice([0, 1, b - 1, b // 2])
         yield ["divide", h(a), h(b), "=", h(a // b), h(a % b), h(a % b)]
