@@ -124,7 +124,12 @@ extend BigFloat implements Real {
 
   // As a Decimal with these places. Fails (Invalid) when it has more than 38 digits.
   fn to_decimal(self, places: Int, rounding: Rounding) -> Decimal! {
-    match self.decimal_text(places, rounding).to_decimal() {
+    let text = self.decimal_text(places, rounding)?
+    if places > 38 {
+      // (BinX 0.1.1 reads a text with 40 zeros at its end too, without them.)
+      return Invalid("a Decimal has at most 38 digits, and this number needs more with {places} places")
+    }
+    match text.to_decimal() {
       some(d) -> d
       none -> Invalid("a Decimal has at most 38 digits, and this number needs more with {places} places")
     }

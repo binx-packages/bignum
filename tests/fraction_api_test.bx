@@ -126,6 +126,16 @@ fn test_decimals() -> ! {
     err(e) -> assert_eq(e.message, "a Decimal has at most 38 digits, and this number needs more with 50 places")
   }
 
+  // 0.375 with zeros after it is refused as well: a Decimal has 38 places at most.
+  match bignum.fraction(3, 8)?.to_decimal(39, "down") {
+    ok(_) -> panic("39 places in a Decimal")
+    err(e) -> assert_eq(e.message, "a Decimal has at most 38 digits, and this number needs more with 39 places")
+  }
+  match bignum.fraction(8_000_000_000_000_000_000, 3)?.to_decimal(30, "down") {
+    ok(_) -> panic("49 digits in a Decimal")
+    err(e) -> assert_eq(e.message, "a Decimal has at most 38 digits, and this number needs more with 30 places")
+  }
+
   assert_eq(bignum.fraction(3, 8)?.decimal_places(), 3)
   assert_eq(bignum.fraction(1, 5)?.decimal_places(), 1)
   assert_eq(bignum.fraction(7, 1)?.decimal_places(), 0)
